@@ -3,6 +3,13 @@ import {
   Camera, EyeOff, Layers, Settings, Zap, Grid, BarChart3, AlignJustify,
   RotateCw, X, Lock, Check, ChevronUp, ChevronDown, GripVertical, Pencil, Delete, Star, Sparkles, ArrowRight, ArrowLeft
 } from 'lucide-react';
+import { NativePurchases, PURCHASE_TYPE } from '@capgo/native-purchases';
+import { SocialLogin } from '@capgo/capacitor-social-login';
+import * as appMod from 'firebase/app';
+import * as authMod from 'firebase/auth';
+import * as fsMod from 'firebase/firestore';
+
+const LIFETIME_PRO_PRODUCT_ID = 'com.olldayeveryday.pro.lifetime';
 
 // =========================================================================
 // 1. FIREBASE, STORAGE & TIER HELPERS
@@ -35,35 +42,45 @@ function resolveFirebaseConfig() {
       };
     }
   } catch {}
-  return null;
+  return {
+    apiKey: 'AIzaSyBFWgmB1DgBDrfTWCMLSNS6ovS2XeMjAcU',
+    authDomain: 'olldayeveryday.firebaseapp.com',
+    projectId: 'olldayeveryday',
+    storageBucket: 'olldayeveryday.firebasestorage.app',
+    messagingSenderId: '332068670798',
+    appId: '1:332068670798:web:7b4bfdedd359f36ba5e21f',
+    measurementId: 'G-H51KQ0DHWD'
+  };
 }
 
 const resolvedFirebaseConfig = resolveFirebaseConfig();
 let firebaseSdkPromise = null;
+
+function withTimeout(promise, ms = 6000, fallbackValue = null) {
+  return Promise.race([
+    promise,
+    new Promise((resolve) => setTimeout(() => resolve(fallbackValue), ms))
+  ]);
+}
 
 async function getFirebaseServices() {
   if (!resolvedFirebaseConfig) return null;
   if (!firebaseSdkPromise) {
     firebaseSdkPromise = (async () => {
       try {
-        const [appMod, authMod, fsMod] = await Promise.all([
-          import(/* @vite-ignore */ 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js'),
-          import(/* @vite-ignore */ 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js'),
-          import(/* @vite-ignore */ 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js')
-        ]);
-      const appInstance = appMod.getApps().length > 0 ? appMod.getApp() : appMod.initializeApp(resolvedFirebaseConfig);
+        const appInstance = appMod.getApps().length > 0 ? appMod.getApp() : appMod.initializeApp(resolvedFirebaseConfig);
         let db;
         try {
           db = fsMod.initializeFirestore(appInstance, {
             ignoreUndefinedProperties: true,
-            localCache: fsMod.persistentLocalCache({ tabManager: fsMod.persistentMultipleTabManager() })
+            experimentalAutoDetectLongPolling: true
           });
         } catch {
           db = fsMod.getFirestore(appInstance);
         }
         const auth = authMod.getAuth(appInstance);
-        if (authMod.setPersistence && authMod.browserLocalPersistence) {
-          await authMod.setPersistence(auth, authMod.browserLocalPersistence).catch(() => {});
+        if (authMod.setPersistence && authMod.inMemoryPersistence) {
+          await withTimeout(authMod.setPersistence(auth, authMod.inMemoryPersistence), 1000).catch(() => {});
         }
         return { auth, db, authMod, fsMod };
       } catch {
@@ -1570,9 +1587,12 @@ function ProLockOverlay({ label, onClick, interactive = false, size = 'sm' }) {
   );
 }
 // Flip to true once your Apple Developer Program / Game Center & Apple Sign-In credentials are configured
-const SHOW_GAME_CENTER_AUTH = false;
+const SHOW_GAME_CENTER_AUTH = true;
 
 function SocialAuthButtons({ onGoogle, onGameCenter, isNativeIos, showGameCenter = SHOW_GAME_CENTER_AUTH }) {
+  const isAndroidRuntime =
+    typeof window !== 'undefined' && window.Capacitor?.getPlatform?.() === 'android';
+  const renderGameCenter = showGameCenter && !isAndroidRuntime;
   return (
     <div className="space-y-2">
       <button
@@ -1591,7 +1611,7 @@ function SocialAuthButtons({ onGoogle, onGameCenter, isNativeIos, showGameCenter
         <span>Continue with Google</span>
       </button>
 
-      {showGameCenter && (
+      {renderGameCenter && (
         <button
           type="button"
           onClick={onGameCenter}
@@ -2049,36 +2069,88 @@ function useCubeOrbit(initialRot, onTap) {
 
 function detectViewportDevice() {
   if (typeof window === 'undefined') {
-    return { kind: 'mobile', isWideTwoPane: false, isTouchPrimary: true, width: 390 };
+    return {
+      kind: 'mobile',
+      isWideTwoPane: false,
+      isTabletPortrait: false,
+      isBookFold: false,
+      isLaptopFold: false,
+      isUnfoldedDuoPortrait: false,
+      isClosedDuoPortrait: false,
+      isClosedPhoneLandscape: false,
+      isTouchPrimary: true,
+      width: 390,
+      height: 844
+    };
   }
-  const width = window.innerWidth || document.documentElement?.clientWidth || 390;
+  const vv = window.visualViewport;
+  const width = Math.round(vv?.width || window.innerWidth || document.documentElement?.clientWidth || 390);
+  const height = Math.round(vv?.height || window.innerHeight || document.documentElement?.clientHeight || 844);
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
   const platform = typeof navigator !== 'undefined' ? navigator.platform || '' : '';
   const maxTouch = typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0;
-  const isCoarsePointer = typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: coarse)').matches : maxTouch > 0;
+  const mm = typeof window.matchMedia === 'function' ? window.matchMedia.bind(window) : null;
+  const isCoarsePointer = mm ? mm('(pointer: coarse)').matches : maxTouch > 0;
 
   const isIPad = /iPad/i.test(ua) || (platform === 'MacIntel' && maxTouch > 1);
   const isAndroidTablet = /Android/i.test(ua) && !/Mobile/i.test(ua);
   const isGenericTablet = /Tablet|PlayBook|Silk|Kindle/i.test(ua);
   const isPhoneUA = /iPhone|iPod|Android.*Mobile|Windows Phone|BlackBerry/i.test(ua);
+  const isLandscape = width > height;
+
+  const minDim = Math.min(width, height);
+  const maxDim = Math.max(width, height);
+
+  // Detect foldable hinge segments / posture when exposed by WebKit / Chromium / iOS 27 iPhone Duo Simulator
+  const vvSegments = Array.isArray(vv?.segments) ? vv.segments : [];
+  const hasVertSegmentsApi = vvSegments.length >= 2 && vvSegments[0]?.height < (vvSegments[1]?.top ?? vvSegments[1]?.y ?? 0);
+  const hasHorizSegmentsApi = vvSegments.length >= 2 && vvSegments[0]?.width < (vvSegments[1]?.left ?? vvSegments[1]?.x ?? 0);
+  const segHoriz2 = hasHorizSegmentsApi || (mm ? mm('(horizontal-viewport-segments: 2)').matches : false);
+  const segVert2 = hasVertSegmentsApi || (mm ? mm('(vertical-viewport-segments: 2)').matches : false);
+  const postureFolded = mm ? mm('(device-posture: folded)').matches : false;
+  const postureTent = mm ? mm('(device-posture: tent)').matches : false;
+  const navPostureType = typeof navigator !== 'undefined' ? navigator.devicePosture?.type : '';
+  const isPostureFoldedApi = postureFolded || postureTent || navPostureType === 'folded' || navPostureType === 'tent';
+
+  // Unfolded iPhone Duo in landscape has minDim >= 560 (e.g. ~844x780 / dual-pane width >= 720)
+  const isDuoUnfoldedSize = (isPhoneUA || isCoarsePointer) && minDim >= 560 && maxDim >= 720;
+  const isDuoUnfoldedLandscape = isLandscape && (segHoriz2 || isDuoUnfoldedSize);
+
+  // Unfolded iPhone Duo Portrait (e.g., ~420-767px wide inner display or vertical segments / folded posture)
+  // vs Closed iPhone Duo Cover Portrait (narrow cover viewport <= 401px wide)
+  const isHalfScreenPortrait = !isLandscape && (isPhoneUA || isCoarsePointer) && width >= 320 && width <= 767 && height >= 300 && height <= 660 && (height / Math.max(1, width)) < 1.62;
+  const isUnfoldedDuoPortrait = !isLandscape && (isPhoneUA || isCoarsePointer) && !isIPad && !isAndroidTablet && !isGenericTablet && (
+    segVert2 || isPostureFoldedApi || isHalfScreenPortrait || (width >= 402 && width < 768)
+  );
+  const isClosedDuoPortrait = !isLandscape && (isPhoneUA || isCoarsePointer) && !isUnfoldedDuoPortrait && width < 402;
+  const isLaptopFold = Boolean(isUnfoldedDuoPortrait);
+  const isClosedPhoneLandscape = (isPhoneUA || (isCoarsePointer && minDim < 560)) && !isDuoUnfoldedLandscape && !isLaptopFold && isLandscape;
 
   let kind = 'desktop';
-  if (isPhoneUA) {
-    kind = 'mobile';
-  } else if (isIPad || isAndroidTablet || isGenericTablet || (isCoarsePointer && width >= 600 && width <= 1366)) {
+  if (isDuoUnfoldedLandscape || isIPad || isAndroidTablet || isGenericTablet || (!isPhoneUA && isCoarsePointer && minDim >= 560 && width <= 1366)) {
     kind = 'tablet';
-  } else if (isCoarsePointer || width < 768) {
+  } else if (isPhoneUA || isCoarsePointer || width < 768) {
     kind = 'mobile';
   }
 
   const isWideTwoPane =
-    kind !== 'mobile' && (kind === 'desktop' ? width >= 768 : width >= 700);
+    kind !== 'mobile' && (kind === 'desktop' ? width >= 768 : isLandscape && minDim >= 560);
+
+  const isTabletPortrait = !isWideTwoPane && !isLaptopFold && (kind === 'tablet' || (kind === 'desktop' && !isLandscape));
+  const isBookFold = Boolean(segHoriz2 || (isDuoUnfoldedLandscape && (isPhoneUA || minDim < 740)));
 
   return {
     kind,
     isWideTwoPane,
+    isTabletPortrait,
+    isBookFold,
+    isLaptopFold,
+    isUnfoldedDuoPortrait,
+    isClosedDuoPortrait,
+    isClosedPhoneLandscape,
     isTouchPrimary: isCoarsePointer || kind !== 'desktop',
-    width
+    width,
+    height
   };
 }
 
@@ -2096,7 +2168,13 @@ function useViewportDevice() {
         setDevice((prev) =>
           prev.kind === next.kind &&
           prev.isWideTwoPane === next.isWideTwoPane &&
-          prev.isTouchPrimary === next.isTouchPrimary
+          prev.isTabletPortrait === next.isTabletPortrait &&
+          prev.isBookFold === next.isBookFold &&
+          prev.isLaptopFold === next.isLaptopFold &&
+          prev.isClosedPhoneLandscape === next.isClosedPhoneLandscape &&
+          prev.isTouchPrimary === next.isTouchPrimary &&
+          prev.width === next.width &&
+          prev.height === next.height
             ? prev
             : next
         );
@@ -2104,21 +2182,26 @@ function useViewportDevice() {
     };
     window.addEventListener('resize', handleResize, { passive: true });
     window.addEventListener('orientationchange', handleResize, { passive: true });
+    window.visualViewport?.addEventListener('resize', handleResize, { passive: true });
+    const postureObj = typeof navigator !== 'undefined' ? navigator.devicePosture : null;
+    postureObj?.addEventListener?.('change', handleResize);
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('orientationchange', handleResize);
+      window.visualViewport?.removeEventListener('resize', handleResize);
+      postureObj?.removeEventListener?.('change', handleResize);
     };
   }, []);
 
   return device;
 }
 
-function F2LOrbitViewer({ item, f2lSetupMode, f2lSetupSeed, orbit, f2lViewIdx, setF2LPresetAngle, emitBeep, isLargeScreen = false }) {
+function F2LOrbitViewer({ item, f2lSetupMode, f2lSetupSeed, orbit, f2lViewIdx, setF2LPresetAngle, emitBeep, isLargeScreen = false, isCompact = false, isLaptopFold = false }) {
   return (
-    <div data-no-timer-start="true" className={`w-full ${isLargeScreen ? 'space-y-2' : 'space-y-0.5'}`}>
-      <div className="w-full flex items-center justify-between gap-1">
-        <span className={`${isLargeScreen ? 'text-xs' : 'text-[9px]'} font-black uppercase tracking-wider text-zinc-400 truncate`}>
+    <div data-no-timer-start="true" className={`w-full ${isLargeScreen ? 'space-y-2' : isLaptopFold ? 'flex flex-col items-center justify-center gap-1' : 'space-y-0.5'}`}>
+      <div className="w-full flex items-center justify-between gap-1.5 flex-shrink-0">
+        <span className={`${isLargeScreen ? 'text-xs' : isLaptopFold ? 'text-[9.5px]' : 'text-[8.5px]'} font-black uppercase tracking-wider text-zinc-400 truncate`}>
           Angle: <strong className="text-orange-400">{getClosestF2LAngleLabel(orbit.rot.yaw, orbit.rot.pitch)}</strong>
         </span>
         <div className="flex items-center gap-1 flex-shrink-0">
@@ -2126,7 +2209,7 @@ function F2LOrbitViewer({ item, f2lSetupMode, f2lSetupSeed, orbit, f2lViewIdx, s
             <button
               type="button"
               onClick={() => { emitBeep(480); setF2LPresetAngle(0); }}
-              className={`${isLargeScreen ? 'px-3 py-1 text-xs' : 'px-2 py-0.5 text-[9px]'} rounded-xl bg-transparent hover:bg-white/[0.08] font-bold text-zinc-300 hover:text-white transition-all cursor-pointer`}
+              className={`${isLargeScreen ? 'px-3 py-1 text-xs' : isLaptopFold ? 'px-2 py-0.5 text-[9.5px]' : 'px-2 py-0.5 text-[8.5px]'} rounded-xl bg-transparent hover:bg-white/[0.08] font-bold text-zinc-300 hover:text-white transition-all cursor-pointer`}
             >
               Reset
             </button>
@@ -2134,7 +2217,7 @@ function F2LOrbitViewer({ item, f2lSetupMode, f2lSetupSeed, orbit, f2lViewIdx, s
           <button
             type="button"
             onClick={() => { emitBeep(620); setF2LPresetAngle((f2lViewIdx + 1) % F2L_VIEW_ANGLES.length); }}
-            className={`${isLargeScreen ? 'px-3 py-1 text-xs' : 'px-2 py-0.5 text-[9px]'} rounded-xl bg-orange-500/12 hover:bg-orange-500/22 font-black text-orange-300 active:scale-95 transition-all cursor-pointer`}
+            className={`${isLargeScreen ? 'px-3 py-1 text-xs' : isLaptopFold ? 'px-2.5 py-0.5 text-[9.5px]' : 'px-2 py-0.5 text-[8.5px]'} rounded-xl bg-orange-500/12 hover:bg-orange-500/22 font-black text-orange-300 active:scale-95 transition-all cursor-pointer`}
           >
             Rotate <RotateCw className="w-3 h-3 inline-block ml-0.5 -mt-0.5" />
           </button>
@@ -2145,10 +2228,10 @@ function F2LOrbitViewer({ item, f2lSetupMode, f2lSetupSeed, orbit, f2lViewIdx, s
         {...orbit.handlers}
         onPointerCancel={orbit.handlers.onPointerUp}
         style={{ touchAction: 'none' }}
-        className={`relative ${isLargeScreen ? 'w-52 h-52' : 'w-24 h-24'} mx-auto flex items-center justify-center cursor-grab active:cursor-grabbing select-none`}
+        className={`relative ${isLargeScreen ? 'w-52 h-52' : isLaptopFold ? 'w-36 h-36' : isCompact ? 'w-20 h-20' : 'w-44 h-44'} mx-auto flex items-center justify-center cursor-grab active:cursor-grabbing select-none flex-shrink-0`}
       >
         <OrbitRingBackdrop insetClass="inset-1" />
-        <div style={{ transform: isLargeScreen ? 'scale(1.16)' : 'scale(0.62)' }}>
+        <div style={{ transform: isLargeScreen ? 'scale(1.16)' : isLaptopFold ? 'scale(0.94)' : isCompact ? 'scale(0.52)' : 'scale(1.02)' }}>
           <F2LSpatial3DCube
             setupScramble={generateF2LSetupScramble(item.alg, f2lSetupMode, f2lSetupSeed)}
             yaw={orbit.rot.yaw}
@@ -2158,9 +2241,11 @@ function F2LOrbitViewer({ item, f2lSetupMode, f2lSetupSeed, orbit, f2lViewIdx, s
           />
         </div>
       </div>
-      <span ref={orbit.labelRef} className={`${isLargeScreen ? 'text-[10.5px]' : 'text-[8.5px]'} block text-center font-bold uppercase tracking-wider text-zinc-500`}>
-        3D Orbit • Drag to Spin ({((orbit.rot.yaw % 360) + 360) % 360}°)
-      </span>
+      {!isCompact && !isLaptopFold && (
+        <span ref={orbit.labelRef} className={`${isLargeScreen ? 'text-[10.5px]' : 'text-[8.5px]'} block text-center font-bold uppercase tracking-wider text-zinc-500`}>
+          3D Orbit • Drag to Spin ({((orbit.rot.yaw % 360) + 360) % 360}°)
+        </span>
+      )}
     </div>
   );
 }
@@ -2168,23 +2253,24 @@ function F2LOrbitViewer({ item, f2lSetupMode, f2lSetupSeed, orbit, f2lViewIdx, s
 function CasePracticeCard({
   phaseKey, item, f2lSetupMode, f2lSetupSeed, setF2lSetupSeed, pllSetupSeed, setPllSetupSeed,
   f2lOrbit, f2lViewIdx, setF2LPresetAngle, fingertricksEnabled, stopwatchEnabled,
-  swRunning, swDisplayRef, timerLabel, showInlineGroup = false, isLargeScreen = false,
+  swRunning, swDisplayRef, timerLabel, showInlineGroup = false, isLargeScreen = false, isExpandedPortrait = false, isLaptopFold = false, isCompactClosed = false, isClosedPhoneLandscape = false,
   lastResultForThis = null, recordedBest = null, onOpenGrip, onToggleCustomAlgSource, onOpenCustomAlgEditor, onToggleStopwatch, emitBeep, children
 }) {
   const isF2L = phaseKey === 'f2l', isPLL = phaseKey === 'pll';
+  const isSpacious = isLargeScreen || isExpandedPortrait;
   const showTriggerPills = fingertricksEnabled && (!item.usingCustomAlg || item.showCustomTriggerPills !== false);
   const triggerTags = showTriggerPills ? getAlgorithmTriggerTags(item.alg) : [];
 
   const visualNode = isF2L ? (
-    <F2LOrbitViewer item={item} f2lSetupMode={f2lSetupMode} f2lSetupSeed={f2lSetupSeed} orbit={f2lOrbit} f2lViewIdx={f2lViewIdx} setF2LPresetAngle={setF2LPresetAngle} emitBeep={emitBeep} isLargeScreen={isLargeScreen} />
+    <F2LOrbitViewer item={item} f2lSetupMode={f2lSetupMode} f2lSetupSeed={f2lSetupSeed} orbit={f2lOrbit} f2lViewIdx={f2lViewIdx} setF2LPresetAngle={setF2LPresetAngle} emitBeep={emitBeep} isLargeScreen={isSpacious} isCompact={isClosedPhoneLandscape} isLaptopFold={isLaptopFold} />
   ) : (
-    <div className={`relative ${isLargeScreen ? 'w-44 h-44' : 'w-24 h-24'} mx-auto flex items-center justify-center`}>
+    <div className={`relative ${isExpandedPortrait ? 'w-48 h-48' : isLargeScreen ? 'w-44 h-44' : isLaptopFold ? 'w-36 h-36' : isClosedPhoneLandscape ? 'w-14 h-14' : 'w-40 h-40'} mx-auto flex items-center justify-center flex-shrink-0`}>
       <svg viewBox="0 0 140 140" className="pointer-events-none absolute inset-0 w-full h-full">
         <circle cx="70" cy="70" r="66" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="1" strokeDasharray="3 4" />
         <circle cx="70" cy="70" r="59" fill="none" stroke="rgba(249,115,22,0.22)" strokeWidth="1.2" />
         <circle cx="70" cy="4" r="2" fill="rgba(251,146,60,0.7)" />
       </svg>
-      <div className={`${isLargeScreen ? 'w-32 h-32 p-2.5' : 'w-20 h-20 p-1.5'} rounded-2xl bg-zinc-200/95 shadow-[0_12px_28px_rgba(0,0,0,0.55)] ring-1 ring-white/25`}>
+      <div className={`${isExpandedPortrait ? 'w-36 h-36 p-3' : isLargeScreen ? 'w-32 h-32 p-2.5' : isLaptopFold ? 'w-28 h-28 p-2' : isClosedPhoneLandscape ? 'w-11 h-11 p-1' : 'w-32 h-32 p-2.5'} rounded-2xl bg-zinc-200/95 shadow-[0_10px_24px_rgba(0,0,0,0.5)] ring-1 ring-white/25`}>
         <CachedVisualCubeImg
           url={isPLL ? getPLLImageUrl(item.alg, pllSetupSeed > 0 ? generatePLLSetupScramble(item.inverse, pllSetupSeed) : null) : getOLLImageUrl(item.alg)}
           alt={item.name} lazy={false} className="w-full h-full object-contain"
@@ -2195,69 +2281,86 @@ function CasePracticeCard({
 
   const titleNode = (
     <div className="text-center w-full">
-      <h3 className={`${isLargeScreen ? 'text-2xl lg:text-3xl leading-tight' : 'text-base leading-tight'} font-black text-white`}>{item.name}</h3>
-      {item.recognition && <p className={`${isLargeScreen ? 'text-xs lg:text-sm mt-1' : 'text-[10px] mt-0.5 line-clamp-1'} text-zinc-400`}>{item.recognition}</p>}
+      <h3 className={`${isSpacious ? 'text-2xl lg:text-3xl leading-tight' : 'text-sm leading-tight'} font-black text-white`}>{item.name}</h3>
+      {item.recognition && <p className={`${isSpacious ? 'text-xs lg:text-sm mt-1' : 'text-[9.5px] mt-0.5 line-clamp-1'} text-zinc-400`}>{item.recognition}</p>}
     </div>
   );
 
   const setupNode = (isF2L || isPLL) && (
-    <div className={`w-full border-t border-white/10 ${isLargeScreen ? 'pt-2.5 space-y-1' : 'pt-1.5 space-y-0.5'} text-center`}>
+    <div className={`w-full border-t border-white/10 ${isSpacious ? 'pt-2.5 space-y-1' : 'pt-1 space-y-0.5'} text-center`}>
       <div className="flex items-center justify-between">
-        <span className={`${isLargeScreen ? 'text-[10.5px]' : 'text-[8.5px]'} font-black uppercase tracking-wider text-zinc-400`}>
+        <span className={`${isSpacious ? 'text-[10.5px]' : 'text-[8px]'} font-black uppercase tracking-wider text-zinc-400`}>
           {isF2L ? `Setup (${f2lSetupMode})` : 'Setup Scramble'}
         </span>
-        <button onClick={() => { emitBeep(540); isF2L ? setF2lSetupSeed((s) => s + 1) : setPllSetupSeed((s) => s + 1); }} className={`${isLargeScreen ? 'text-xs' : 'text-[9.5px]'} font-bold text-orange-400 hover:underline cursor-pointer`}>
+        <button onClick={() => { emitBeep(540); isF2L ? setF2lSetupSeed((s) => s + 1) : setPllSetupSeed((s) => s + 1); }} className={`${isSpacious ? 'text-xs' : 'text-[9px]'} font-bold text-orange-400 hover:underline cursor-pointer`}>
           {isF2L ? <>New Scramble <RotateCw className="w-3 h-3 inline-block ml-0.5 -mt-0.5" /></> : <>New AUF <RotateCw className="w-3 h-3 inline-block ml-0.5 -mt-0.5" /></>}
         </button>
       </div>
-      <p className={`font-mono ${isLargeScreen ? 'text-sm lg:text-base' : 'text-[11px]'} font-black text-amber-300 select-all truncate`}>
+      <p className={`font-mono ${isSpacious ? 'text-sm lg:text-base' : 'text-[10.5px]'} font-black text-amber-300 select-all truncate`}>
         {isF2L ? generateF2LSetupScramble(item.alg, f2lSetupMode, f2lSetupSeed) : generatePLLSetupScramble(item.inverse, pllSetupSeed)}
       </p>
     </div>
   );
 
+  const actionButtonsNode = (onOpenCustomAlgEditor || fingertricksEnabled) && (
+    <div data-no-timer-start="true" className="flex items-center justify-center gap-2 flex-wrap">
+      {onOpenCustomAlgEditor && (
+        <button type="button" onClick={onOpenCustomAlgEditor} className={`${isSpacious || isLaptopFold ? 'px-3.5 py-1.5 text-xs' : 'px-2 py-0.5 text-[9px]'} rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 font-black text-zinc-200 hover:text-white transition-all cursor-pointer`}>
+          {item.hasCustomAlg ? `Custom Algs (${item.customAlgList.length}/7)` : '+ Custom Alg'}
+        </button>
+      )}
+      {fingertricksEnabled && (
+        <button type="button" onClick={onOpenGrip} className={`${isSpacious || isLaptopFold ? 'px-3.5 py-1.5 text-xs' : 'px-2 py-0.5 text-[9px]'} rounded-xl bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/35 font-black text-orange-300 transition-all cursor-pointer`}>
+          Grip &amp; Fingertricks <ArrowRight className="w-3 h-3 inline-block ml-0.5 -mt-0.5" />
+        </button>
+      )}
+    </div>
+  );
+
   const algNode = (
-    <div className={`w-full ${isLargeScreen ? '' : 'border-t'} ${item.usingCustomAlg ? 'border-orange-500/40 bg-orange-500/[0.06] rounded-2xl p-3' : isLargeScreen ? '' : 'border-white/10 pt-2.5'} ${isLargeScreen ? 'space-y-2' : 'space-y-1.5'} text-center transition-all`}>
+    <div className={`w-full ${isLargeScreen ? '' : 'border-t'} ${item.usingCustomAlg ? 'border-orange-500/40 bg-orange-500/[0.06] rounded-2xl p-2.5' : isLargeScreen ? '' : 'border-white/10 pt-1.5'} ${isSpacious ? 'space-y-2' : 'space-y-1'} text-center transition-all`}>
       <div className="flex items-center justify-between gap-1 flex-wrap">
         <div className="flex items-center gap-1 flex-wrap">
-          <span className={`${isLargeScreen ? 'text-[10.5px]' : 'text-[8.5px]'} font-black uppercase tracking-wider text-zinc-400`}>
+          <span className={`${isSpacious ? 'text-[10.5px]' : 'text-[8px]'} font-black uppercase tracking-wider text-zinc-400`}>
             {item.usingCustomAlg
               ? `Custom #${(item.customAlgList || []).findIndex((c) => c.id === item.activeCustomId) + 1}`
               : isF2L ? 'Solution (FR Slot)' : 'Algorithm'}
           </span>
           <CustomAlgSwitcherPills item={item} onSelect={onToggleCustomAlgSource} />
         </div>
-        <div className="flex items-center gap-1">
-          {onOpenCustomAlgEditor && (
-            <button type="button" onClick={onOpenCustomAlgEditor} className={`${isLargeScreen ? 'px-3 py-1 text-xs' : 'px-2 py-0.5 text-[9px]'} rounded-xl bg-transparent hover:bg-white/[0.08] font-black text-zinc-300 hover:text-white transition-all cursor-pointer`}>
-              {item.hasCustomAlg ? `Algs (${item.customAlgList.length}/7)` : '+ Alg'}
-            </button>
-          )}
-          {fingertricksEnabled && (
-            <button type="button" onClick={onOpenGrip} className={`${isLargeScreen ? 'px-3 py-1 text-xs' : 'px-2 py-0.5 text-[9px]'} rounded-xl bg-transparent hover:bg-orange-500/15 font-black text-orange-300 transition-all cursor-pointer`}>
-              Grip <ArrowRight className="w-3 h-3 inline-block ml-0.5 -mt-0.5" />
-            </button>
-          )}
-        </div>
+        {!isLaptopFold && (
+          <div className="flex items-center gap-1">
+            {onOpenCustomAlgEditor && (
+              <button type="button" onClick={onOpenCustomAlgEditor} className={`${isSpacious ? 'px-3 py-1 text-xs' : 'px-2 py-0.5 text-[9px]'} rounded-xl bg-transparent hover:bg-white/[0.08] font-black text-zinc-300 hover:text-white transition-all cursor-pointer`}>
+                {item.hasCustomAlg ? `Algs (${item.customAlgList.length}/7)` : '+ Alg'}
+              </button>
+            )}
+            {fingertricksEnabled && (
+              <button type="button" onClick={onOpenGrip} className={`${isSpacious ? 'px-3 py-1 text-xs' : 'px-2 py-0.5 text-[9px]'} rounded-xl bg-transparent hover:bg-orange-500/15 font-black text-orange-300 transition-all cursor-pointer`}>
+                Grip <ArrowRight className="w-3 h-3 inline-block ml-0.5 -mt-0.5" />
+              </button>
+            )}
+          </div>
+        )}
       </div>
-      <p className={`font-mono ${isLargeScreen ? 'text-xl lg:text-2xl py-0.5' : 'text-[13.5px] leading-snug'} font-black break-words ${isF2L ? 'text-white' : 'text-amber-300'}`}>{item.alg}</p>
-      {item.hasCustomAlg && !item.usingCustomAlg && isLargeScreen && (
+      <p className={`font-mono ${isSpacious ? 'text-xl lg:text-2xl py-0.5' : 'text-[13px] leading-snug'} font-black break-words ${isF2L ? 'text-white' : 'text-amber-300'}`}>{item.alg}</p>
+      {item.hasCustomAlg && !item.usingCustomAlg && isSpacious && (
         <p className="text-[10px] font-mono text-zinc-400">
           {`${item.customAlgList.length} Custom Alt${item.customAlgList.length === 1 ? '' : 's'} Saved`}
         </p>
       )}
-      {fingertricksEnabled && (
-        <div className={`${isLargeScreen ? 'space-y-1.5' : 'space-y-1.5 pt-0.5'} text-left`}>
-          <TriggerTagsList tags={triggerTags} centered compact={!isLargeScreen} />
+      {fingertricksEnabled && !isLaptopFold && !isCompactClosed && (
+        <div className={`${isSpacious ? 'space-y-1.5' : 'space-y-1 pt-0.5'} text-left`}>
+          <TriggerTagsList tags={triggerTags} centered compact={!isSpacious} />
           {(!item.usingCustomAlg || item.showCustomTriggerPills !== false) && item.fingertrick && (
-            <p className={`${isLargeScreen ? 'text-xs px-3.5 py-2' : 'text-[10px] px-2.5 py-1.5'} text-orange-200 bg-orange-500/10 border border-orange-500/25 rounded-xl leading-relaxed`}>
+            <p className={`${isSpacious ? 'text-xs px-3.5 py-2' : 'text-[9.5px] px-2 py-1 line-clamp-2'} text-orange-200 bg-orange-500/10 border border-orange-500/25 rounded-xl leading-snug`}>
               <strong className="text-orange-400">Fingertrick:</strong> {item.fingertrick}
             </p>
           )}
         </div>
       )}
-      {isF2L && (
-        <p className={`${isLargeScreen ? 'text-xs pt-0.5' : 'text-[10px] pt-0.5 leading-relaxed'} text-zinc-300 text-left`}>
+      {isF2L && !isLaptopFold && !isCompactClosed && (
+        <p className={`${isSpacious ? 'text-xs pt-0.5' : 'text-[9.5px] leading-snug line-clamp-1'} text-zinc-300 text-left`}>
           • <strong>1:</strong> {item.step1} &nbsp;• <strong>2:</strong> {item.step2}
         </p>
       )}
@@ -2267,38 +2370,132 @@ function CasePracticeCard({
   const stopwatchNode = stopwatchEnabled && (
     <button
       onClick={onToggleStopwatch}
-      className={`w-full ${isLargeScreen ? 'py-3.5 px-4 rounded-2xl' : 'py-2.5 px-3.5 rounded-2xl'} border font-mono cursor-pointer flex flex-col items-center justify-center gap-0.5 transition-all ${
+      className={`w-full ${isSpacious ? 'py-4 px-5 rounded-2xl' : 'py-2 px-3 rounded-2xl'} border font-mono cursor-pointer flex flex-col items-center justify-center gap-0.5 transition-all ${
         swRunning ? 'bg-green-500/20 border-green-400 text-green-300 shadow-[0_0_24px_rgba(34,197,94,0.25)]' : lastResultForThis?.isNewPb ? 'bg-amber-500/15 border-amber-400/60 text-white' : 'liquid-glass-well liquid-rim-muted border-white/10 text-zinc-200 hover:border-orange-500/35'
       }`}
     >
       {swRunning ? (
-        <span ref={swDisplayRef} className={`font-timer ${isLargeScreen ? 'text-xl' : 'text-base'} font-black`}>0.00s — Stop</span>
+        <span ref={swDisplayRef} className={`font-timer ${isSpacious ? 'text-2xl' : 'text-base'} font-black`}>0.00s — Stop</span>
       ) : lastResultForThis ? (
         <>
           <div className="flex items-center gap-2">
-            <span className={`${isLargeScreen ? 'text-xl' : 'text-sm'} font-black text-white`}>Got: {lastResultForThis.timeSec.toFixed(3)}s</span>
+            <span className={`${isSpacious ? 'text-xl' : 'text-sm'} font-black text-white`}>Got: {lastResultForThis.timeSec.toFixed(3)}s</span>
             {lastResultForThis.isNewPb ? (
               <span className="px-2 py-0.5 rounded-full bg-green-500/25 border border-green-400/50 text-[10px] font-black uppercase text-green-300"><Star className="w-2.5 h-2.5 inline-block mr-1 -mt-0.5 fill-current" />New PB!</span>
             ) : (
               <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-zinc-300">PB: {recordedBest?.toFixed(3)}s</span>
             )}
           </div>
-          <span className="text-[9.5px] font-sans font-bold uppercase tracking-wider text-zinc-400">
+          <span className="text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-400">
             {isLargeScreen ? 'Tap Anywhere or Press Space to Time Again' : 'Tap Anywhere to Time Again'}
           </span>
         </>
       ) : (
         <div className="flex flex-col items-center">
-          <span className={`${isLargeScreen ? 'text-lg' : 'text-sm'} font-black`}>{timerLabel}</span>
-          <span className="text-[9.5px] font-sans font-bold uppercase tracking-wider text-zinc-400">
+          <span className={`${isSpacious ? 'text-lg' : 'text-xs'} font-black`}>{timerLabel}</span>
+          <span className="text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-400">
             {isLargeScreen ? 'or Tap Anywhere / Press Spacebar' : 'or Tap Anywhere on Screen'}
-            {!isLargeScreen && typeof recordedBest === 'number' ? ` • PB: ${recordedBest.toFixed(3)}s` : ''}
+            {!isSpacious && typeof recordedBest === 'number' ? ` • PB: ${recordedBest.toFixed(3)}s` : ''}
           </span>
-          {isLargeScreen && !showInlineGroup && typeof recordedBest === 'number' && <span className="text-[11px] font-bold text-amber-300 mt-0.5">Recorded PB: {recordedBest.toFixed(3)}s</span>}
+          {isSpacious && !showInlineGroup && typeof recordedBest === 'number' && <span className="text-[11px] font-bold text-amber-300 mt-0.5">Recorded PB: {recordedBest.toFixed(3)}s</span>}
         </div>
       )}
     </button>
   );
+
+  // Unfolded iPhone Duo Portrait / Halfway Folded Split View:
+  // Top Half = Cube Image Icon, Case Name, Scramble (when applicable) & Algorithm
+  // Bottom Half = Timer Pad, Averages (Ao20/Ao40/Ao60), plus Grip & Custom Alg Buttons (Zero Scrolling)
+  if (isLaptopFold) {
+    return (
+      <div className="w-full h-full min-h-0 flex flex-col divide-y divide-white/15 overflow-hidden">
+        {/* TOP HALF: Visual Stage + Case Name + Scramble + Algorithm (Non-Overlapping Flex Stack) */}
+        <div className="flex-[1.15] min-h-0 flex flex-col items-center justify-evenly gap-1.5 pb-2 overflow-hidden">
+          <div className="w-full flex items-center justify-center flex-shrink-0">
+            {visualNode}
+          </div>
+          <div className="w-full flex-shrink-0 space-y-1.5">
+            <h3 className="text-base sm:text-lg leading-tight font-black text-white text-center truncate px-1">{item.name}</h3>
+            {setupNode}
+            <div className={`w-full border-t ${item.usingCustomAlg ? 'border-orange-500/40 bg-orange-500/[0.06] rounded-2xl px-2.5 py-1.5' : 'border-white/10 pt-1.5'} text-center`}>
+              <div className="flex items-center justify-center gap-1.5 flex-wrap mb-0.5">
+                <span className="text-[9px] font-black uppercase tracking-wider text-zinc-400">
+                  {item.usingCustomAlg
+                    ? `Custom #${(item.customAlgList || []).findIndex((c) => c.id === item.activeCustomId) + 1}`
+                    : isF2L ? 'Solution (FR Slot)' : 'Algorithm'}
+                </span>
+                <CustomAlgSwitcherPills item={item} onSelect={onToggleCustomAlgSource} />
+              </div>
+              <p className={`font-mono text-[15px] sm:text-lg leading-snug font-black break-words ${isF2L ? 'text-white' : 'text-amber-300'}`}>{item.alg}</p>
+            </div>
+          </div>
+        </div>
+
+        {/* BOTTOM HALF: Full-Width Timer Pad + Averages + Action Buttons */}
+        <div className="flex-[0.85] min-h-0 flex flex-col items-center justify-between gap-2 pt-2.5 overflow-hidden">
+          {stopwatchEnabled ? (
+            <button
+              onClick={onToggleStopwatch}
+              className={`w-full flex-1 min-h-[54px] py-2 px-4 rounded-3xl border font-mono cursor-pointer flex flex-col items-center justify-center gap-0.5 transition-all ${
+                swRunning
+                  ? 'bg-green-500/20 border-green-400 text-green-300 shadow-[0_0_28px_rgba(34,197,94,0.28)]'
+                  : lastResultForThis?.isNewPb
+                  ? 'bg-amber-500/15 border-amber-400/60 text-white'
+                  : 'liquid-glass-well liquid-rim-amber border-orange-500/35 text-zinc-100 hover:border-orange-400'
+              }`}
+            >
+              {swRunning ? (
+                <span ref={swDisplayRef} className="font-timer text-2xl sm:text-3xl font-black">0.00s — Stop</span>
+              ) : lastResultForThis ? (
+                <>
+                  <div className="flex items-center justify-center gap-2 flex-wrap">
+                    <span className="text-xl sm:text-2xl font-black text-white">Got: {lastResultForThis.timeSec.toFixed(3)}s</span>
+                    {lastResultForThis.isNewPb ? (
+                      <span className="px-2.5 py-0.5 rounded-full bg-green-500/25 border border-green-400/50 text-[10px] font-black uppercase text-green-300"><Star className="w-2.5 h-2.5 inline-block mr-1 -mt-0.5 fill-current" />New PB!</span>
+                    ) : (
+                      <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-zinc-300">PB: {recordedBest?.toFixed(3)}s</span>
+                    )}
+                  </div>
+                  <span className="text-[9.5px] font-sans font-bold uppercase tracking-wider text-zinc-400">
+                    Tap Bottom Deck Anywhere to Time Again
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="text-base sm:text-lg font-black">{timerLabel}</span>
+                  <span className="text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-400">
+                    Tap Bottom Deck Anywhere{typeof recordedBest === 'number' ? ` • PB: ${recordedBest.toFixed(3)}s` : ''}
+                  </span>
+                </>
+              )}
+            </button>
+          ) : null}
+          <div className="w-full flex-shrink-0 space-y-1.5">
+            {children}
+            {actionButtonsNode}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Closed iPhone Duo Landscape: Single-Screen Two-Column Fit with Zero Scrolling & Zero Overlap
+  if (isClosedPhoneLandscape) {
+    return (
+      <div className="w-full h-full min-h-0 grid grid-cols-12 gap-3 items-center overflow-hidden">
+        <div className="col-span-5 min-w-0 flex flex-col items-center justify-center gap-1 border-r border-white/10 pr-2.5 overflow-hidden">
+          {visualNode}
+          {titleNode}
+          {setupNode}
+        </div>
+        <div className="col-span-7 min-w-0 flex flex-col justify-between gap-1.5 overflow-hidden">
+          {algNode}
+          {stopwatchNode}
+          {children}
+        </div>
+      </div>
+    );
+  }
 
   if (isLargeScreen) {
     return (
@@ -2313,6 +2510,19 @@ function CasePracticeCard({
           {stopwatchNode}
           {children}
         </div>
+      </div>
+    );
+  }
+
+  if (isExpandedPortrait) {
+    return (
+      <div className="w-full flex flex-col items-center justify-center space-y-4 py-2">
+        {visualNode}
+        {titleNode}
+        {setupNode}
+        {algNode}
+        {stopwatchNode}
+        {children}
       </div>
     );
   }
@@ -2379,6 +2589,24 @@ function SuneEmblemSvg({ className = 'w-full h-full' }) {
       draggable={false}
       className={`${className} object-contain select-none`}
     />
+  );
+}
+
+const BIRDIE_STUDIO_LOGO_DATA_URI = 'data:image/png;base64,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';
+
+function BirdieStudioBadge({ compact = false }) {
+  return (
+    <div className={`inline-flex flex-col items-center justify-center select-none ${compact ? 'gap-0.5' : 'gap-1.5'}`}>
+      <span className="text-[9px] font-bold uppercase tracking-[0.22em] text-zinc-400">
+        Crafted by
+      </span>
+      <img
+        src={BIRDIE_STUDIO_LOGO_DATA_URI}
+        alt="Birdie Innovations"
+        draggable={false}
+        className={`${compact ? 'h-10' : 'h-14'} w-auto object-contain opacity-95 drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]`}
+      />
+    </div>
   );
 }
 
@@ -2744,17 +2972,7 @@ function advanceDailyStreakFields(u) {
   return { consecutiveStreakDays: nextCount, lastActiveDate: today };
 }
 
-const DEFAULT_USERS = {
-  Demo: {
-    day: 1, f2lDay: 1, pllDay: 1, crossDay: 1, stats: {}, f2lStats: {}, pllStats: {}, fullSolveHistory: [],
-    customChunks: null, f2lCustomChunks: null, pllCustomChunks: null, crossClears: 0,
-    consecutiveStreakDays: 0, lastActiveDate: '', isPro: true,
-    email: '', fullSolveTargetPb: 15.0,
-    phaseTargetPbs: { cross: 2.0, f2l: 2.5, oll: 2.0, pll: 2.0 },
-    caseTargetPbs: { f2l: {}, oll: {}, pll: {} },
-    customAlgs: { f2l: {}, oll: {}, pll: {} }
-  }
-};
+const DEFAULT_USERS = {};
 
 function sanitizeUserRecord(raw) {
   const base = raw && typeof raw === 'object' ? raw : {};
@@ -3055,10 +3273,10 @@ function mergeDefaultUsersWithStored(storedMap) {
   const result = {};
   if (storedMap && typeof storedMap === 'object') {
     Object.entries(storedMap).forEach(([k, val]) => {
-      if (val && typeof val === 'object' && !val.$$typeof && !val._deleted) result[k] = sanitizeUserRecord(val);
+      if (k !== 'Demo' && val && typeof val === 'object' && !val.$$typeof && !val._deleted) result[k] = sanitizeUserRecord(val);
     });
   }
-  return Object.keys(result).length === 0 ? { ...DEFAULT_USERS } : result;
+  return result;
 }
 
 const CLIENT_INSTANCE_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -3101,7 +3319,23 @@ function getRecordProgressSignature(rec) {
 }
 
 function useSolverPersistence(users, setUsers, activeUserKey, setActiveUserKey, registerDeviceAccount, isAppVisible = true) {
-  const [cloudAuthUser, setCloudAuthUser] = useState(null);
+  const [cloudAuthUser, setCloudAuthUserState] = useState(() => storage.getJson(`ollday_cloud_auth_${appId}`, null));
+  const setCloudAuthUser = (val) => {
+    setCloudAuthUserState((prev) => {
+      const next = typeof val === 'function' ? val(prev) : val;
+      if (next && next.uid && !next.isAnonymous) {
+        storage.setJson(`ollday_cloud_auth_${appId}`, {
+          uid: next.uid,
+          email: next.email || '',
+          displayName: next.displayName || '',
+          isAnonymous: false
+        });
+      } else if (next === null) {
+        storage.setJson(`ollday_cloud_auth_${appId}`, null);
+      }
+      return next;
+    });
+  };
   const [cloudSyncStatus, setCloudSyncStatus] = useState('connecting');
   const [cloudSyncError, setCloudSyncError] = useState('');
   const latestUsersRef = useRef(users);
@@ -3255,8 +3489,13 @@ function useSolverPersistence(users, setUsers, activeUserKey, setActiveUserKey, 
       if (!svc || cancelled) { setCloudSyncStatus('local'); return; }
       unsubAuth = svc.authMod.onAuthStateChanged(svc.auth, async (fbUser) => {
         if (cancelled) return;
-        setCloudAuthUser(fbUser || null);
-        if (!fbUser) {
+        if (fbUser && !fbUser.isAnonymous) {
+          setCloudAuthUser(fbUser);
+        } else if (!cloudAuthUserRef.current || cloudAuthUserRef.current.isAnonymous) {
+          setCloudAuthUser(fbUser || null);
+        }
+        const effectiveFbUser = (fbUser && !fbUser.isAnonymous) ? fbUser : cloudAuthUserRef.current;
+        if (!effectiveFbUser) {
           setCloudSyncStatus('local');
           return;
         }
@@ -3469,6 +3708,43 @@ const APP_GLOBAL_CSS = `
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
   }
+  .safe-top-header {
+    padding-top: max(3.65rem, calc(env(safe-area-inset-top, 0px) + 0.75rem));
+    padding-left: 0.875rem;
+    padding-right: 0.875rem;
+  }
+  .safe-top-header-open-portrait {
+    padding-top: max(3.65rem, calc(env(safe-area-inset-top, 0px) + 0.75rem));
+    padding-left: 1.25rem;
+    padding-right: 1.25rem;
+  }
+  .safe-top-header-wide {
+    padding-top: max(1.1rem, calc(env(safe-area-inset-top, 0px) + 0.75rem));
+    padding-left: 1.5rem;
+    padding-right: 1.5rem;
+  }
+  .safe-bottom-dock {
+    padding-bottom: max(1.1rem, calc(env(safe-area-inset-bottom, 0px) + 0.55rem));
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+  .safe-bottom-dock-wide {
+    padding-bottom: max(1rem, calc(env(safe-area-inset-bottom, 0px) + 0.5rem));
+    padding-left: 1.5rem;
+    padding-right: 1.5rem;
+  }
+  .safe-overlay-pad {
+    padding-top: max(1.25rem, calc(env(safe-area-inset-top, 0px) + 0.65rem));
+    padding-bottom: max(0.75rem, calc(env(safe-area-inset-bottom, 0px) + 0.5rem));
+    padding-left: max(0.875rem, calc(env(safe-area-inset-left, 0px) + 0.875rem));
+    padding-right: max(0.875rem, calc(env(safe-area-inset-right, 0px) + 0.875rem));
+  }
+  .safe-overlay-pad-wide {
+    padding-top: max(1.1rem, calc(env(safe-area-inset-top, 0px) + 0.75rem));
+    padding-bottom: max(1rem, calc(env(safe-area-inset-bottom, 0px) + 0.5rem));
+    padding-left: max(1.5rem, calc(env(safe-area-inset-left, 0px) + 1.25rem));
+    padding-right: max(1.5rem, calc(env(safe-area-inset-right, 0px) + 1.25rem));
+  }
   .bg-midnight-marble {
     background-color: #071127;
     background-image:
@@ -3524,6 +3800,10 @@ const APP_GLOBAL_CSS = `
   h1, h2, h3, h4, header h1, .font-timer {
     font-family: 'Chakra Petch', sans-serif !important;
     letter-spacing: -0.01em;
+  }
+  .font-timer {
+    font-variant-numeric: tabular-nums !important;
+    font-feature-settings: "tnum" 1 !important;
   }
   .no-scrollbar::-webkit-scrollbar { display: none; }
   .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
@@ -3764,7 +4044,14 @@ function OLLDaySuite() {
     const saved = storage.getJson(STORAGE_KEYS.users, null);
     return saved && typeof saved === 'object' && !Array.isArray(saved) ? mergeDefaultUsersWithStored(saved) : { ...DEFAULT_USERS };
   });
-  const [activeUserKey, setActiveUserKeyState] = useState(() => storage.getStr(STORAGE_KEYS.activeAccount, ''));
+  const [activeUserKey, setActiveUserKeyState] = useState(() => {
+    const saved = storage.getStr(STORAGE_KEYS.activeAccount, '');
+    if (saved === 'Demo') {
+      storage.setStr(STORAGE_KEYS.activeAccount, '');
+      return '';
+    }
+    return saved;
+  });
   const setActiveUserKey = (val) => {
     setActiveUserKeyState((prev) => {
       const next = typeof val === 'function' ? val(prev) : val;
@@ -3778,6 +4065,8 @@ function OLLDaySuite() {
   });
   const [activePhase, setActivePhase] = useState(() => pinnedHomePhase || 'cross');
   const [cfopMenuOpen, setCfopMenuOpen] = useState(false);
+  const dockInnerRef = useRef(null);
+  const [measuredDockW, setMeasuredDockW] = useState(0);
 
   const [phaseTabs, setPhaseTabs] = useState({ cross: 'ladder', f2l: 'grind', oll: 'grind', pll: 'grind' });
   const setTabForPhase = (phase, tab) => setPhaseTabs((prev) => ({ ...prev, [phase]: tab }));
@@ -3788,8 +4077,8 @@ function OLLDaySuite() {
   const [deviceAccountKeys, setDeviceAccountKeys] = useState(() => {
     const parsed = storage.getJson(STORAGE_KEYS.deviceAccounts, []);
     const savedActive = storage.getStr(STORAGE_KEYS.activeAccount, '');
-    const list = Array.isArray(parsed) ? parsed.filter((k) => typeof k === 'string') : [];
-    if (savedActive && !list.includes(savedActive)) list.push(savedActive);
+    const list = Array.isArray(parsed) ? parsed.filter((k) => typeof k === 'string' && k !== 'Demo') : [];
+    if (savedActive && savedActive !== 'Demo' && !list.includes(savedActive)) list.push(savedActive);
     return list;
   });
   const registerDeviceAccount = (uKey) => {
@@ -3824,6 +4113,7 @@ function OLLDaySuite() {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerCameraReady, setScannerCameraReady] = useState(false);
   const [scannerCameraError, setScannerCameraError] = useState('');
+  const [scannerFacingMode, setScannerFacingMode] = useState('environment');
   const [scannerCaptureStep, setScannerCaptureStep] = useState('U');
   const [scannerCapturedThumbs, setScannerCapturedThumbs] = useState({});
   const [scannerRawSamples, setScannerRawSamples] = useState({});
@@ -3958,11 +4248,12 @@ function OLLDaySuite() {
     }
   };
 
-  const startScannerCamera = async (targetFace = 'U', resetAll = false) => {
+  const startScannerCamera = async (targetFace = 'U', resetAll = false, overrideFacing = null) => {
     if (resetAll) {
       resetAllScannerFaces(true);
       return;
     }
+    const desiredFacing = overrideFacing || scannerFacingMode;
     setScannerCameraError('');
     setScannerCaptureStep(targetFace);
     setScannerLivePreviewCodes(null);
@@ -3979,7 +4270,7 @@ function OLLDaySuite() {
     }
     try {
       const existingStream = scannerStreamRef.current;
-      const hasLiveTrack = existingStream && existingStream.getVideoTracks().some((t) => t.readyState === 'live');
+      const hasLiveTrack = !overrideFacing && existingStream && existingStream.getVideoTracks().some((t) => t.readyState === 'live');
       if (hasLiveTrack) {
         if (scannerVideoRef.current && scannerVideoRef.current.srcObject !== existingStream) {
           scannerVideoRef.current.srcObject = existingStream;
@@ -3992,8 +4283,13 @@ function OLLDaySuite() {
 
       stopScannerCamera();
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 480, max: 640 }, height: { ideal: 480, max: 640 }, frameRate: { ideal: 15, max: 24 } },
+        video: { facingMode: { ideal: desiredFacing }, width: { ideal: 480, max: 640 }, height: { ideal: 480, max: 640 }, frameRate: { ideal: 15, max: 24 } },
         audio: false
+      });
+      stream.getVideoTracks().forEach((track) => {
+        track.onended = () => {
+          setScannerCameraReady(false);
+        };
       });
       scannerStreamRef.current = stream;
       if (scannerVideoRef.current) {
@@ -4278,7 +4574,34 @@ function OLLDaySuite() {
   const [newChunkName, setNewChunkName] = useState('');
   const [newChunkSelectedIds, setNewChunkSelectedIds] = useState([]);
 
-  const [authScreenOpen, setAuthScreenOpen] = useState(() => !storage.getStr(STORAGE_KEYS.activeAccount, ''));
+  const [authScreenOpen, setAuthScreenOpen] = useState(() => {
+    const saved = storage.getStr(STORAGE_KEYS.activeAccount, '');
+    return !saved || saved === 'Demo';
+  });
+
+  useEffect(() => {
+    const el = dockInnerRef.current;
+    if (!el) return undefined;
+    const updateW = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setMeasuredDockW((prev) => (prev === w ? prev : w));
+    };
+    updateW();
+    const raf = requestAnimationFrame(updateW);
+    window.addEventListener('resize', updateW, { passive: true });
+    window.addEventListener('orientationchange', updateW, { passive: true });
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(updateW);
+      ro.observe(el);
+    }
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', updateW);
+      window.removeEventListener('orientationchange', updateW);
+      ro?.disconnect();
+    };
+  }, [isTwoPane, viewportDevice.width, viewportDevice.height, authScreenOpen, activePhase]);
   const [authMode, setAuthMode] = useState('landing');
   const [landingStepIdx, setLandingStepIdx] = useState(0);
 
@@ -4315,8 +4638,9 @@ function OLLDaySuite() {
   const [activeDrill, setActiveDrill] = useState(null);
   const isNativeIosApp =
     typeof window !== 'undefined' &&
-    window.Capacitor?.isNativePlatform?.() &&
-    window.Capacitor?.getPlatform?.() === 'ios';
+    (Boolean(window.Capacitor?.isNativePlatform?.()) ||
+      window.location?.protocol === 'capacitor:' ||
+      window.location?.hostname === 'app.olldayeveryday.local');
 
   const formatFirebaseAuthError = (err, fallbackMsg) => {
     const code = err?.code || '';
@@ -4336,7 +4660,12 @@ function OLLDaySuite() {
   const syncCloudProfileAfterOAuth = async (svc, fbUser, fallbackName = 'Solver', isNewSignUp = false) => {
     const rawName = (fbUser.displayName || fbUser.email?.split('@')[0] || fallbackName).trim();
     const displayName = rawName.replace(/[/\\#?]+/g, ' ').replace(/\s+/g, ' ').trim() || fallbackName;
-    const { docs: allCloudDocs } = await readCloudProfilesWithFallback(svc, fbUser.uid, fbUser.email || '');
+    const readResult = await withTimeout(
+      readCloudProfilesWithFallback(svc, fbUser.uid, fbUser.email || '').catch(() => ({ docs: [] })),
+      4500,
+      { docs: [] }
+    );
+    const allCloudDocs = Array.isArray(readResult?.docs) ? readResult.docs : [];
 
     const diskUsers = storage.getJson(STORAGE_KEYS.users, {});
     const mergedSourceUsers = { ...(diskUsers && typeof diskUsers === 'object' ? diskUsers : {}), ...users };
@@ -4397,37 +4726,44 @@ function OLLDaySuite() {
       return nextUsers;
     });
 
-    const primaryRes = await writeCloudDocWithFallback(svc, fbUser.uid, chosenKey, {
-      ...finalSyncedRecord,
-      profileKey: chosenKey,
-      updatedAt: writeTs
-    });
-    if (fbUser.email || finalSyncedRecord.email) {
-      await writeEmailAccountBackup(svc, fbUser.email || finalSyncedRecord.email, {
+    const writeTasks = [
+      writeCloudDocWithFallback(svc, fbUser.uid, chosenKey, {
         ...finalSyncedRecord,
         profileKey: chosenKey,
         updatedAt: writeTs
-      });
+      })
+    ];
+    if (fbUser.email || finalSyncedRecord.email) {
+      writeTasks.push(
+        writeEmailAccountBackup(svc, fbUser.email || finalSyncedRecord.email, {
+          ...finalSyncedRecord,
+          profileKey: chosenKey,
+          updatedAt: writeTs
+        })
+      );
     }
-    // Keep any sibling profile docs under the same UID in sync so hopping devices never loads an older copy
-    await Promise.all(
-      profileDocs
-        .filter((d) => d.id !== chosenKey)
-        .map((d) =>
+    profileDocs
+      .filter((d) => d.id !== chosenKey)
+      .forEach((d) => {
+        writeTasks.push(
           writeCloudDocWithFallback(svc, fbUser.uid, d.id, {
             ...mergeSolverUserRecords(d.data(), finalSyncedRecord),
             email: fbUser.email || d.data()?.email || '',
             updatedAt: writeTs
           })
-        )
-    ).catch(() => {});
-    if (resolvedPro) {
-      await writeCloudDocWithFallback(svc, fbUser.uid, '_entitlements', {
-        isPro: true,
-        email: fbUser.email || '',
-        updatedAt: writeTs
+        );
       });
+    if (resolvedPro) {
+      writeTasks.push(
+        writeCloudDocWithFallback(svc, fbUser.uid, '_entitlements', {
+          isPro: true,
+          email: fbUser.email || '',
+          updatedAt: writeTs
+        })
+      );
     }
+    const writeBatch = await withTimeout(Promise.allSettled(writeTasks), 4500, []);
+    const primaryRes = writeBatch[0]?.status === 'fulfilled' ? writeBatch[0].value : { ok: false };
 
     setCloudAuthUser(fbUser);
     setCloudSyncStatus(primaryRes.ok ? 'synced' : 'local');
@@ -4651,6 +4987,7 @@ function OLLDaySuite() {
   const handleGoogleSignIn = async () => {
     emitBeep(720, 'sine', 0.08);
     setAuthErrorMsg('');
+    setAuthInfoMsg('');
     setAuthBusy(true);
     if (!resolvedFirebaseConfig) {
       setAuthBusy(false);
@@ -4658,6 +4995,87 @@ function OLLDaySuite() {
       return;
     }
     try {
+      if (isNativeIosApp) {
+        setAuthInfoMsg('Opening Google Sign-In...');
+        const capPlatform = window.Capacitor?.getPlatform?.() || 'ios';
+        await SocialLogin.initialize({
+          google: {
+            webClientId: '332068670798-v065gjq846aqdtfh4gdpd53uh1h10ijc.apps.googleusercontent.com',
+            ...(capPlatform === 'ios'
+              ? { iOSClientId: '332068670798-c9rk79hug5vj2i9d4uq3vf7l0leonlac.apps.googleusercontent.com' }
+              : {}),
+            mode: 'online'
+          }
+        });
+        const res = await SocialLogin.login({
+          provider: 'google',
+          options: {}
+        });
+        setAuthInfoMsg('Syncing Firebase profile...');
+        const idToken = res?.result?.idToken;
+        if (!idToken) {
+          setAuthErrorMsg('Google Sign-In did not return an ID token. Verify GIDClientID & URL Scheme in Xcode.');
+          return;
+        }
+        const svc = await getFirebaseServices();
+        if (!svc) {
+          setAuthErrorMsg('Unable to reach authentication service.');
+          return;
+        }
+        let fbUserObj = null;
+        try {
+          const credential = svc.authMod.GoogleAuthProvider.credential(idToken);
+          const cred = await withTimeout(
+            svc.authMod.signInWithCredential(svc.auth, credential),
+            4500,
+            null
+          );
+          if (cred?.user) fbUserObj = cred.user;
+        } catch (sdkErr) {
+          if (sdkErr?.code && sdkErr.code !== 'auth/network-request-failed') {
+            throw sdkErr;
+          }
+        }
+
+        // Direct Firebase Auth REST fallback if WKWebView stalls Firebase JS SDK persistence/iframe
+        if (!fbUserObj && resolvedFirebaseConfig?.apiKey) {
+          const restRes = await withTimeout(
+            fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=${encodeURIComponent(resolvedFirebaseConfig.apiKey)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                postBody: `id_token=${encodeURIComponent(idToken)}&providerId=google.com`,
+                requestUri: 'https://olldayeveryday.firebaseapp.com',
+                returnIdpCredential: true,
+                returnSecureToken: true
+              })
+            }).then((r) => r.json()),
+            6000,
+            null
+          );
+          if (restRes?.error?.message) {
+            setAuthErrorMsg(`Firebase Auth error: ${restRes.error.message}`);
+            return;
+          }
+          if (restRes?.localId) {
+            fbUserObj = {
+              uid: restRes.localId,
+              email: restRes.email || res?.result?.profile?.email || '',
+              displayName: restRes.displayName || res?.result?.profile?.name || '',
+              isAnonymous: false
+            };
+          }
+        }
+
+        if (!fbUserObj) {
+          setAuthErrorMsg('Could not reach Firebase Auth. Verify Google Sign-In is enabled in Firebase Console → Authentication.');
+          return;
+        }
+        const profileName = res?.result?.profile?.name || fbUserObj.displayName || 'Google Solver';
+        await syncCloudProfileAfterOAuth(svc, fbUserObj, profileName);
+        return;
+      }
+
       const svc = await getFirebaseServices();
       if (!svc) {
         setAuthErrorMsg('Unable to reach authentication service.');
@@ -4680,10 +5098,13 @@ function OLLDaySuite() {
         throw popupErr;
       }
     } catch (err) {
-      if (err?.code !== 'auth/popup-closed-by-user') {
-        setAuthErrorMsg(err?.message || 'Google sign-in failed — please try again.');
+      const code = err?.code || '';
+      const msg = String(err?.message || err || '');
+      if (code !== 'auth/popup-closed-by-user' && !msg.toLowerCase().includes('cancel')) {
+        setAuthErrorMsg(msg || 'Google sign-in failed — please try again.');
       }
     } finally {
+      setAuthInfoMsg('');
       setAuthBusy(false);
     }
   };
@@ -4691,24 +5112,90 @@ function OLLDaySuite() {
   const handleGameCenterSignIn = async () => {
     emitBeep(760, 'sine', 0.08);
     setAuthErrorMsg('');
+    setAuthInfoMsg('');
+    setAuthBusy(true);
     if (!resolvedFirebaseConfig) {
+      setAuthBusy(false);
       setAuthErrorMsg('Cloud sync is not configured on this build.');
       return;
     }
     try {
+      if (isNativeIosApp) {
+        const gameCenterPlugin =
+          typeof window !== 'undefined'
+            ? (window.Capacitor?.Plugins?.GameCenter || window.Capacitor?.Plugins?.GameCenterPlugin)
+            : null;
+        const webkitHandler =
+          typeof window !== 'undefined' ? window.webkit?.messageHandlers?.gameCenter : null;
+
+        let gcPlayer = null;
+
+        if (gameCenterPlugin?.authenticate) {
+          setAuthInfoMsg('Connecting to Game Center...');
+          gcPlayer = await withTimeout(gameCenterPlugin.authenticate(), 15000, null);
+        } else if (webkitHandler?.postMessage) {
+          setAuthInfoMsg('Connecting to Game Center...');
+          gcPlayer = await withTimeout(
+            new Promise((resolve, reject) => {
+              window.__onNativeGameCenterAuth = (res) => {
+                delete window.__onNativeGameCenterAuth;
+                if (res?.error) reject(new Error(res.error));
+                else resolve(res);
+              };
+              webkitHandler.postMessage({ action: 'authenticate' });
+            }),
+            15000,
+            null
+          );
+        } else {
+          setAuthErrorMsg(
+            'Game Center bridge not found. Check SceneDelegate.swift & Main.storyboard use MainViewController.'
+          );
+          return;
+        }
+
+        if (!gcPlayer) {
+          setAuthErrorMsg('Game Center timed out — verify you are signed into Game Center in iOS Settings.');
+          return;
+        }
+
+        const gcName = (gcPlayer?.displayName || gcPlayer?.alias || 'Game Center Solver').trim();
+        const gcPlayerId = String(gcPlayer?.playerID || gcPlayer?.gamePlayerID || gcName)
+          .toLowerCase()
+          .replace(/[^a-z0-9._-]/g, '_');
+        const syntheticGcEmail = `${gcPlayerId}@gamecenter.olldayeveryday.local`;
+
+        setAuthInfoMsg('Syncing Game Center profile...');
+        const svc = await getFirebaseServices();
+        if (!svc) {
+          setAuthErrorMsg('Unable to reach authentication service.');
+          return;
+        }
+        let fbUser = svc.auth.currentUser;
+        if (!fbUser && svc.authMod.signInAnonymously) {
+          const anonCred = await withTimeout(svc.authMod.signInAnonymously(svc.auth), 6000, null).catch(() => null);
+          fbUser = anonCred?.user || null;
+        }
+        const resolvedFbUser = fbUser
+          ? {
+              uid: fbUser.uid,
+              email: fbUser.email || syntheticGcEmail,
+              displayName: gcName,
+              isAnonymous: false
+            }
+          : {
+              uid: `gc_${gcPlayerId}`,
+              email: syntheticGcEmail,
+              displayName: gcName,
+              isAnonymous: false
+            };
+        await syncCloudProfileAfterOAuth(svc, resolvedFbUser, gcName);
+        return;
+      }
+
       const svc = await getFirebaseServices();
       if (!svc) {
         setAuthErrorMsg('Unable to reach authentication service.');
-        return;
-      }
-      const gameCenterPlugin = typeof window !== 'undefined' ? window.Capacitor?.Plugins?.GameCenter : null;
-      if (isNativeIosApp && gameCenterPlugin?.authenticate) {
-        const gcPlayer = await gameCenterPlugin.authenticate();
-        const gcName = (gcPlayer?.displayName || gcPlayer?.alias || 'Game Center Solver').trim();
-        if (!svc.auth.currentUser) {
-          await svc.authMod.signInAnonymously(svc.auth);
-        }
-        await syncCloudProfileAfterOAuth(svc, svc.auth.currentUser, gcName);
         return;
       }
       const appleProvider = new svc.authMod.OAuthProvider('apple.com');
@@ -4717,11 +5204,16 @@ function OLLDaySuite() {
       const cred = await signInOrLinkPopup(svc, appleProvider);
       await syncCloudProfileAfterOAuth(svc, cred.user, 'Apple Solver');
     } catch (err) {
-      if (err?.code === 'auth/operation-not-allowed') {
-        setAuthErrorMsg('Game Center activates automatically in the iOS App Store build — use Google or a Solver Name on web.');
-      } else if (err?.code !== 'auth/popup-closed-by-user') {
-        setAuthErrorMsg(err?.message || 'Game Center sign-in unavailable on this browser.');
+      const code = err?.code || '';
+      const msg = String(err?.message || err || '');
+      if (code === 'auth/operation-not-allowed') {
+        setAuthErrorMsg('Enable Apple / Game Center in Xcode Signing & Capabilities and Firebase Console → Authentication.');
+      } else if (code !== 'auth/popup-closed-by-user' && !msg.toLowerCase().includes('cancel')) {
+        setAuthErrorMsg(msg || 'Game Center sign-in unavailable on this device.');
       }
+    } finally {
+      setAuthInfoMsg('');
+      setAuthBusy(false);
     }
   };
 
@@ -4793,16 +5285,13 @@ function OLLDaySuite() {
     const swActive = swRunning && isAppVisible;
     const fullActive = fullTimerState === 'running' && isAppVisible;
     if (!swActive && !fullActive) return;
-    let rafId = 0, lastPaint = 0;
+    let rafId = 0;
     const tick = (now) => {
-      if (now - lastPaint >= 80) {
-        lastPaint = now;
-        if (swActive && swDisplayRef.current) {
-          swDisplayRef.current.textContent = `${((now - swStartRef.current) / 1000).toFixed(2)}s — Stop`;
-        }
-        if (fullActive && fullTimerDisplayRef.current) {
-          fullTimerDisplayRef.current.textContent = ((now - fullStartRef.current) / 1000).toFixed(2);
-        }
+      if (swActive && swDisplayRef.current) {
+        swDisplayRef.current.textContent = `${((now - swStartRef.current) / 1000).toFixed(2)}s — Stop`;
+      }
+      if (fullActive && fullTimerDisplayRef.current) {
+        fullTimerDisplayRef.current.textContent = ((now - fullStartRef.current) / 1000).toFixed(2);
       }
       rafId = requestAnimationFrame(tick);
     };
@@ -4810,9 +5299,9 @@ function OLLDaySuite() {
     return () => cancelAnimationFrame(rafId);
   }, [swRunning, fullTimerState, isAppVisible]);
 
-  const resolvedUserKey = activeUserKey && users[activeUserKey] ? activeUserKey : 'Demo';
+  const resolvedUserKey = activeUserKey && activeUserKey !== 'Demo' && users[activeUserKey] ? activeUserKey : '';
   const currentUser = useMemo(
-    () => sanitizeUserRecord(users[resolvedUserKey] || DEFAULT_USERS.Demo),
+    () => sanitizeUserRecord(resolvedUserKey ? users[resolvedUserKey] : null),
     [users, resolvedUserKey]
   );
   const isProUnlocked = Boolean(currentUser.isPro);
@@ -5134,6 +5623,30 @@ function OLLDaySuite() {
   const openProPaywall = (featureLabel) => { emitBeep(460); setProPaywallFeature(featureLabel || ''); setProPurchaseToast(''); setActiveModal('proPaywall'); };
   const unlockLifetimePro = async () => {
     emitBeep(920, 'sine', 0.12);
+
+    if (isNativeIosApp) {
+      setProPurchaseToast('Connecting to App Store...');
+      try {
+        const tx = await NativePurchases.purchaseProduct({
+          productIdentifier: LIFETIME_PRO_PRODUCT_ID,
+          productType: PURCHASE_TYPE.INAPP,
+          quantity: 1
+        });
+        if (!tx?.transactionId) {
+          setProPurchaseToast('Purchase cancelled.');
+          return;
+        }
+      } catch (err) {
+        const msg = String(err?.message || '');
+        setProPurchaseToast(
+          msg.toLowerCase().includes('cancel')
+            ? 'Purchase cancelled.'
+            : `App Store error: ${msg || 'Unable to complete purchase'}`
+        );
+        return;
+      }
+    }
+
     const svc = resolvedFirebaseConfig ? await getFirebaseServices() : null;
     if (svc && typeof svc.auth.authStateReady === 'function') {
       await svc.auth.authStateReady().catch(() => {});
@@ -5207,6 +5720,33 @@ function OLLDaySuite() {
 
   const restoreCloudPurchase = async () => {
     emitBeep(620, 'sine', 0.08);
+    setRestoreStatusToast('Checking App Store & cloud...');
+
+    if (isNativeIosApp) {
+      try {
+        const purchasesRes = await withTimeout(
+          (async () => {
+            await NativePurchases.restorePurchases();
+            return NativePurchases.getPurchases({ productType: PURCHASE_TYPE.INAPP });
+          })(),
+          4000,
+          null
+        );
+        const purchases = purchasesRes?.purchases;
+        const ownsPro =
+          Array.isArray(purchases) &&
+          purchases.some((p) => p.productIdentifier === LIFETIME_PRO_PRODUCT_ID);
+        if (ownsPro) {
+          const upgraded = sanitizeUserRecord({ ...currentUser, isPro: true });
+          updateActiveUserRecord(() => upgraded);
+          await withTimeout(flushPendingPersistence(), 3000, null);
+          setRestoreStatusToast('Lifetime Pro Restored from App Store ✓');
+          setTimeout(() => setRestoreStatusToast(''), 4000);
+          return;
+        }
+      } catch {}
+    }
+
     if (!resolvedFirebaseConfig) {
       if (isProUnlocked) {
         setRestoreStatusToast('Lifetime Pro is active on this device ✓');
@@ -5225,9 +5765,11 @@ function OLLDaySuite() {
         return;
       }
       if (typeof svc.auth.authStateReady === 'function') {
-        await svc.auth.authStateReady().catch(() => {});
+        await withTimeout(svc.auth.authStateReady(), 2000, null).catch(() => {});
       }
-      const fbUser = svc.auth.currentUser || cloudAuthUser;
+      const fbUser = (svc.auth.currentUser && !svc.auth.currentUser.isAnonymous)
+        ? svc.auth.currentUser
+        : cloudAuthUser;
       const knownEmail = (fbUser?.email || currentUser.email || '').trim();
       if ((!fbUser || fbUser.isAnonymous) && !knownEmail) {
         setRestoreStatusToast('');
@@ -5237,30 +5779,34 @@ function OLLDaySuite() {
         return;
       }
       // If signed in with a real account, perform a full bidirectional merge + flush
-      if (fbUser && !fbUser.isAnonymous) {
+      if ((fbUser && !fbUser.isAnonymous) || knownEmail) {
         const effectiveFbUser = {
-          uid: fbUser.uid,
+          uid: fbUser?.uid || `email_${normalizeEmailCloudKey(knownEmail)}`,
           email: knownEmail,
-          displayName: fbUser.displayName || (resolvedUserKey !== 'Demo' ? resolvedUserKey : '')
+          displayName: fbUser?.displayName || (resolvedUserKey !== 'Demo' ? resolvedUserKey : '')
         };
-        const syncRes = await syncCloudProfileAfterOAuth(svc, effectiveFbUser, resolvedUserKey || 'Solver', false);
+        const syncRes = await withTimeout(
+          syncCloudProfileAfterOAuth(svc, effectiveFbUser, resolvedUserKey || 'Solver', false),
+          6000,
+          null
+        );
         const mergedRecord = syncRes?.record || currentUser;
         const solveCount = mergedRecord.fullSolveHistory?.length || 0;
         if (mergedRecord.isPro) {
           setRestoreStatusToast(`Pro Restored & Synced (${solveCount} 3x3 solves) ✓`);
           setTimeout(() => setRestoreStatusToast(''), 4000);
         } else {
-          setRestoreStatusToast(`Synced ${knownEmail} (${solveCount} 3x3 solves) — tap Unlock Pro on your purchased device first.`);
-          setTimeout(() => setRestoreStatusToast(''), 4500);
+          setRestoreStatusToast(`Synced ${knownEmail} (${solveCount} 3x3 solves) ✓`);
+          setTimeout(() => setRestoreStatusToast(''), 4000);
         }
         return;
       }
       // Fallback: hydrate by known email if session is still anonymous
-      const backup = await readEmailAccountBackup(svc, knownEmail, fbUser?.uid || '');
+      const backup = await withTimeout(readEmailAccountBackup(svc, knownEmail, fbUser?.uid || ''), 4000, null);
       if (backup) {
         const merged = mergeSolverUserRecords(currentUser, { ...backup, email: knownEmail });
         updateActiveUserRecord(() => merged);
-        await flushPendingPersistence();
+        await withTimeout(flushPendingPersistence(), 3000, null);
         if (merged.isPro) {
           setRestoreStatusToast(`Pro Restored (${knownEmail}) ✓`);
           setTimeout(() => setRestoreStatusToast(''), 3500);
@@ -5653,21 +6199,80 @@ function OLLDaySuite() {
     setActiveModal(null);
   };
 
+  useEffect(() => {
+    setDeleteAccountConfirm(false);
+  }, [activeUserKey, authScreenOpen]);
+
   const deleteCurrentSolverAccount = async () => {
-    const keyToRemove = activeUserKey;
-    if (!keyToRemove) return;
+    const keyToRemove = resolvedUserKey || activeUserKey;
+    const uidSnapshot = cloudAuthUser?.uid || '';
+    const emailSnapshot = currentUser?.email || cloudAuthUser?.email || '';
+
+    // 1. Immediately reset UI & kick user out to the Sign-Up screen before any network await (prevents WKWebView hangs)
     emitBeep(320, 'triangle', 0.14);
-    cancelPendingWriteFor(keyToRemove);
-    setUsers((prev) => { const copy = { ...prev }; delete copy[keyToRemove]; return copy; });
-    if (resolvedFirebaseConfig && cloudAuthUser?.uid) {
-      try {
-        const svc = await getFirebaseServices();
-        await svc?.fsMod.deleteDoc(svc.fsMod.doc(svc.db, 'artifacts', appId, 'users', cloudAuthUser.uid, 'solver_profiles', keyToRemove));
-      } catch {}
+    setDeleteAccountConfirm(false);
+    setActiveModal(null);
+    setActiveSession(null);
+    setActiveDrill(null);
+    setCfopMenuOpen(false);
+    setSwRunning(false);
+    setSwLastResult(null);
+
+    if (keyToRemove) {
+      cancelPendingWriteFor(keyToRemove);
+      setUsers((prev) => {
+        const copy = { ...prev };
+        delete copy[keyToRemove];
+        storage.setJson(STORAGE_KEYS.users, copy);
+        return copy;
+      });
+      setDeviceAccountKeys((prev) => {
+        const next = prev.filter((k) => k !== keyToRemove);
+        storage.setJson(STORAGE_KEYS.deviceAccounts, next);
+        return next;
+      });
     }
-    setDeleteAccountConfirm(false); setActiveModal(null);
-    setDeviceAccountKeys((prev) => { const next = prev.filter((k) => k !== keyToRemove); storage.setJson(STORAGE_KEYS.deviceAccounts, next); return next; });
-    setActiveUserKey(''); setAuthNameInput(''); setAuthEmailInput(''); setAuthErrorMsg(''); setAuthMode('signup'); setAuthScreenOpen(true);
+
+    setActiveUserKey('');
+    setCloudAuthUser(null);
+    setCloudSyncStatus('local');
+    setAuthNameInput('');
+    setAuthEmailInput('');
+    setAuthPasswordInput('');
+    setAuthErrorMsg('');
+    setAuthInfoMsg('');
+    setAuthBusy(false);
+    setAuthMode('landing');
+    setAuthScreenOpen(true);
+
+    // 2. Clean up Firebase cloud records & sign out in the background without blocking iOS UI
+    if (resolvedFirebaseConfig) {
+      (async () => {
+        try {
+          const svc = await withTimeout(getFirebaseServices(), 3500, null);
+          if (!svc) return;
+          if (uidSnapshot && keyToRemove) {
+            const cleanDocId = normalizeCloudDocId(keyToRemove);
+            await Promise.allSettled([
+              svc.fsMod.deleteDoc(getCloudProfileDocRef(svc, uidSnapshot, cleanDocId, 'artifacts')),
+              svc.fsMod.deleteDoc(getCloudProfileDocRef(svc, uidSnapshot, cleanDocId, 'users')),
+              svc.fsMod.deleteDoc(getPublicUserMirrorDocRef(svc, uidSnapshot, cleanDocId))
+            ]);
+          }
+          if (emailSnapshot) {
+            const emailKey = normalizeEmailCloudKey(emailSnapshot);
+            if (emailKey) {
+              await Promise.allSettled(
+                getEmailAccountDocRefs(svc, emailKey, uidSnapshot).map((ref) => svc.fsMod.deleteDoc(ref))
+              );
+            }
+          }
+          if (svc.auth?.signOut) {
+            await withTimeout(svc.auth.signOut(), 2500, null);
+          }
+        } catch {}
+      })();
+    }
   };
 
   const openCurriculumBuilder = (phase) => {
@@ -5868,7 +6473,7 @@ function OLLDaySuite() {
           <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/10">
             <button
               type="button"
-              onClick={() => { emitBeep(520); setAuthErrorMsg(''); setAuthMode('signin'); setAuthScreenOpen(true); }}
+              onClick={() => { emitBeep(520); setDeleteAccountConfirm(false); setAuthErrorMsg(''); setAuthMode('signin'); setAuthScreenOpen(true); }}
               className="h-10 px-3.5 rounded-2xl bg-white/[0.06] hover:bg-white/[0.14] text-[11px] font-black text-white flex items-center justify-center transition-all cursor-pointer"
             >
               Switch Account
@@ -6176,6 +6781,14 @@ function OLLDaySuite() {
             </div>
           )}
         </section>
+
+        {/* 7. DEVELOPER STUDIO ENDORSEMENT */}
+        <footer className="pt-3 pb-4 flex flex-col items-center justify-center text-center space-y-1.5 opacity-90">
+          <BirdieStudioBadge />
+          <p className="text-[10px] text-zinc-400">
+            OLLDay Everyday &bull; Version 1.0 &bull; All Rights Reserved
+          </p>
+        </footer>
       </div>
     );
   };
@@ -6740,10 +7353,15 @@ function OLLDaySuite() {
     toggleStopwatch((sec) => recordCaseTime(phaseKey, itemId, sec));
   };
 
+  const isUnfoldedDuoPortrait = Boolean(viewportDevice.isUnfoldedDuoPortrait);
+  const isTabletPortrait = viewportDevice.isTabletPortrait;
+  const isClosedPhoneLandscape = Boolean(viewportDevice.isClosedPhoneLandscape);
+  const isLaptopFold = !isTwoPane && !isTabletPortrait && !isClosedPhoneLandscape && (viewportDevice.kind === 'mobile' || isUnfoldedDuoPortrait);
+  const isCompactClosed = false;
   const sharedPracticeProps = {
     f2lSetupMode, f2lSetupSeed, setF2lSetupSeed, pllSetupSeed, setPllSetupSeed,
     f2lOrbit, f2lViewIdx, setF2LPresetAngle, fingertricksEnabled, stopwatchEnabled,
-    swRunning, swDisplayRef, isLargeScreen: isTwoPane, emitBeep
+    swRunning, swDisplayRef, isLargeScreen: isTwoPane, isExpandedPortrait: isTabletPortrait, isLaptopFold, isCompactClosed, isClosedPhoneLandscape, emitBeep
   };
 
   // Unified Daily Session Runner (Liquid Glass - Full-Viewport Fit on iPad, Tablet & Desktop)
@@ -6765,36 +7383,61 @@ function OLLDaySuite() {
     return (
       <div
         onClick={handlePracticeTap(phaseKey, item.id)}
-        style={{ touchAction: 'manipulation' }}
-        className={`fixed inset-0 z-[240] practice-overlay-scrim flex justify-center overflow-hidden ${stopwatchEnabled ? 'cursor-pointer' : ''}`}
+        style={{
+          touchAction: 'manipulation',
+          ...(isClosedPhoneLandscape
+            ? {
+                paddingLeft: 'env(safe-area-inset-left, 0px)',
+                paddingRight: 'max(3.75rem, calc(env(safe-area-inset-right, 0px) + 3.25rem))'
+              }
+            : {
+                paddingLeft: 'env(safe-area-inset-left, 0px)',
+                paddingRight: 'env(safe-area-inset-right, 0px)'
+              })
+        }}
+        className={`fixed inset-0 z-[240] practice-overlay-scrim flex items-center justify-center overflow-hidden ${stopwatchEnabled ? 'cursor-pointer' : ''}`}
       >
         <div
-          className={`relative z-10 w-full h-[100dvh] overflow-hidden flex flex-col justify-between ${
+          className={`relative z-10 w-full h-[100dvh] overflow-hidden flex flex-col justify-between gap-2 mx-auto ${
             isTwoPane
-              ? 'max-w-none px-8 py-5'
-              : 'max-w-md border-x border-white/10 px-3.5 py-2.5 shadow-2xl'
+              ? 'max-w-none safe-overlay-pad-wide py-5'
+              : isTabletPortrait
+              ? 'max-w-2xl px-6 safe-overlay-pad py-6 shadow-2xl'
+              : isUnfoldedDuoPortrait
+              ? 'max-w-none safe-overlay-pad px-4 py-2.5 shadow-2xl'
+              : isClosedPhoneLandscape
+              ? 'max-w-none px-3 py-1.5 shadow-2xl'
+              : 'max-w-none px-3 safe-overlay-pad py-2.5 shadow-2xl'
           }`}
         >
-          <div data-no-timer-start="true" className={`w-full ${isTwoPane ? 'max-w-6xl mx-auto' : ''} flex items-center justify-between flex-shrink-0`}>
-            <div className="flex items-center gap-2.5">
-              <span className={`${isTwoPane ? 'px-3.5 py-1.5 text-xs' : 'px-2.5 py-0.5 text-[9.5px]'} rounded-full bg-orange-500/15 border border-orange-500/30 font-black uppercase tracking-wider text-orange-300`}>
+          <div data-no-timer-start="true" className={`w-full ${isTwoPane ? 'max-w-6xl mx-auto' : isTabletPortrait ? 'max-w-2xl mx-auto' : ''} flex items-center justify-between flex-shrink-0`}>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className={`${isTwoPane || isTabletPortrait ? 'px-3.5 py-1.5 text-xs' : 'px-2.5 py-0.5 text-[9.5px]'} rounded-full bg-orange-500/15 border border-orange-500/30 font-black uppercase tracking-wider text-orange-300 truncate`}>
                 {dayObj.mode} • {itemLabel} {index + 1}/{queue.length}
               </span>
-              {isTwoPane && (
+              {(isTwoPane || isTabletPortrait) && (
                 <span className="text-xs font-bold text-zinc-400">
                   Day {safeDay} • {dayObj.chunkTitle}
                 </span>
               )}
             </div>
-            <button onClick={() => { setSwRunning(false); setSwLastResult(null); setActiveSession(null); }} className={`${isTwoPane ? 'w-10 h-10 text-base' : 'w-8 h-8 text-xs'} rounded-2xl bg-transparent hover:bg-white/[0.08] text-zinc-300 font-bold cursor-pointer`}><X className="w-3.5 h-3.5 inline-block" /></button>
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <button onClick={() => { setSwRunning(false); setSwLastResult(null); setActiveSession(null); }} className={`${isTwoPane || isTabletPortrait ? 'w-10 h-10 text-base' : 'w-8 h-8 text-xs'} rounded-2xl bg-transparent hover:bg-white/[0.08] text-zinc-300 font-bold cursor-pointer`}><X className="w-3.5 h-3.5 inline-block" /></button>
+            </div>
           </div>
 
-          <div className={`w-full ${isTwoPane ? 'max-w-6xl mx-auto flex-1 min-h-0 flex items-center py-3' : 'my-auto'}`}>
+          <div className={`w-full min-w-0 ${isTwoPane ? 'max-w-6xl mx-auto flex-1 min-h-0 flex items-center py-2' : isTabletPortrait ? 'max-w-2xl mx-auto flex-1 min-h-0 flex items-center py-3' : 'flex-1 min-h-0 flex items-stretch overflow-hidden'}`}>
             <div
               className={`${
                 isTwoPane
                   ? 'w-full h-full max-h-[76dvh] rounded-[2.5rem] px-8 py-5 flex items-center justify-center'
-                  : 'w-full rounded-3xl p-4 space-y-2.5 flex flex-col items-center'
+                  : isTabletPortrait
+                  ? 'w-full rounded-[2.25rem] p-7 flex flex-col items-center justify-center'
+                  : isLaptopFold
+                  ? 'w-full h-full min-h-0 rounded-3xl p-3.5 flex flex-col justify-between overflow-hidden'
+                  : isClosedPhoneLandscape
+                  ? 'w-full h-full min-h-0 rounded-2xl px-3 py-2 flex items-center overflow-hidden'
+                  : 'w-full h-full min-h-0 rounded-3xl p-3 flex flex-col items-center justify-between overflow-hidden'
               } practice-glass-card liquid-rim-muted border border-white/15`}
             >
               <CasePracticeCard
@@ -6810,16 +7453,16 @@ function OLLDaySuite() {
                 onOpenCustomAlgEditor={() => openCustomAlgEditor(phaseKey, rawItem)}
                 onToggleStopwatch={() => toggleStopwatch((sec) => recordCaseTime(phaseKey, item.id, sec))}
               >
-                <CaseWindowAvgGrid history={caseHist} isLargeScreen={isTwoPane} />
+                <CaseWindowAvgGrid history={caseHist} isLargeScreen={isTwoPane || isTabletPortrait} />
               </CasePracticeCard>
             </div>
           </div>
 
-          <div className={`w-full ${isTwoPane ? 'max-w-6xl mx-auto gap-4' : 'gap-2'} grid grid-cols-2 flex-shrink-0`}>
+          <div data-no-timer-start="true" className={`w-full ${isTwoPane ? 'max-w-6xl mx-auto gap-4' : isTabletPortrait ? 'max-w-2xl mx-auto gap-3' : 'gap-2'} grid grid-cols-2 flex-shrink-0`}>
             <button
               onClick={() => { emitBeep(460); setSwRunning(false); setActiveSession((s) => ({ ...s, index: Math.max(0, s.index - 1) })); }}
               disabled={index === 0}
-              className={`${isTwoPane ? 'py-3.5 text-sm' : 'py-2.5 text-xs'} rounded-2xl bg-white/[0.05] hover:bg-white/[0.12] font-bold text-zinc-300 hover:text-white disabled:opacity-30 transition-all cursor-pointer`}
+              className={`${isTwoPane ? 'py-3.5 text-sm' : isClosedPhoneLandscape ? 'py-1.5 text-xs' : 'py-2.5 text-xs'} rounded-2xl bg-white/[0.05] hover:bg-white/[0.12] font-bold text-zinc-300 hover:text-white disabled:opacity-30 transition-all cursor-pointer`}
             >
               <ArrowLeft className="w-3.5 h-3.5 inline-block mr-0.5 -mt-0.5" />Previous
             </button>
@@ -6836,7 +7479,7 @@ function OLLDaySuite() {
                   setActiveSession(null);
                 }
               }}
-              className={`${isTwoPane ? 'py-3.5 text-sm' : 'py-2.5 text-xs'} rounded-2xl bg-gradient-to-r from-orange-600 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-slate-950 font-black uppercase tracking-wider shadow-[0_10px_28px_rgba(249,115,22,0.35)] cursor-pointer`}
+              className={`${isTwoPane ? 'py-3.5 text-sm' : isClosedPhoneLandscape ? 'py-1.5 text-xs' : 'py-2.5 text-xs'} rounded-2xl bg-gradient-to-r from-orange-600 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-slate-950 font-black uppercase tracking-wider shadow-[0_10px_28px_rgba(249,115,22,0.35)] cursor-pointer`}
             >
               {index + 1 < queue.length ? <>Next {itemLabel} <ArrowRight className="w-3.5 h-3.5 inline-block ml-0.5 -mt-0.5" /></> : <>Complete Day <Check className="w-3.5 h-3.5 inline-block ml-0.5 -mt-0.5" /></>}
             </button>
@@ -6864,33 +7507,51 @@ function OLLDaySuite() {
     return (
       <div
         onClick={handlePracticeTap(phaseKey, item.id)}
-        style={{ touchAction: 'manipulation' }}
-        className={`fixed inset-0 z-[245] practice-overlay-scrim overflow-hidden ${
-          isTwoPane ? 'flex flex-col justify-between px-8 py-5' : 'flex items-center justify-center px-3.5 py-2.5'
+        style={{
+          touchAction: 'manipulation',
+          ...(isClosedPhoneLandscape
+            ? {
+                paddingLeft: 'env(safe-area-inset-left, 0px)',
+                paddingRight: 'max(3.75rem, calc(env(safe-area-inset-right, 0px) + 3.25rem))'
+              }
+            : {
+                paddingLeft: 'env(safe-area-inset-left, 0px)',
+                paddingRight: 'env(safe-area-inset-right, 0px)'
+              })
+        }}
+        className={`fixed inset-0 z-[245] practice-overlay-scrim h-[100dvh] overflow-hidden flex flex-col justify-between gap-2 ${
+          isTwoPane
+            ? 'safe-overlay-pad-wide py-5'
+            : isTabletPortrait
+            ? 'safe-overlay-pad px-6 py-6'
+            : isUnfoldedDuoPortrait
+            ? 'safe-overlay-pad px-4 py-2.5'
+            : isClosedPhoneLandscape
+            ? 'px-3 py-1.5'
+            : 'px-3 safe-overlay-pad py-2.5'
         } ${stopwatchEnabled ? 'cursor-pointer' : ''}`}
       >
-        {isTwoPane && (
-          <div data-no-timer-start="true" className="relative z-10 w-full max-w-6xl mx-auto flex items-center justify-between flex-shrink-0">
-            <span className="px-3.5 py-1.5 rounded-full bg-orange-500/15 border border-orange-500/30 text-xs font-black uppercase tracking-widest text-orange-300">
-              {phaseKey.toUpperCase()} Isolated Drill • {item.group}
-            </span>
-            <button onClick={closeDrill} className="w-10 h-10 rounded-2xl bg-transparent hover:bg-white/[0.08] text-zinc-300 text-base font-bold cursor-pointer"><X className="w-3.5 h-3.5 inline-block" /></button>
-          </div>
-        )}
+        <div data-no-timer-start="true" className={`relative z-10 w-full ${isTwoPane ? 'max-w-6xl' : isTabletPortrait ? 'max-w-2xl' : ''} mx-auto flex items-center justify-between gap-2 flex-shrink-0`}>
+          <span className={`${isTwoPane || isTabletPortrait ? 'px-3.5 py-1.5 text-xs tracking-widest' : 'px-2.5 py-0.5 text-[9.5px] tracking-wider'} rounded-full bg-orange-500/15 border border-orange-500/30 font-black uppercase text-orange-300 truncate`}>
+            {isTwoPane || isTabletPortrait ? `${phaseKey.toUpperCase()} Isolated Drill • ${item.group}` : `${phaseKey.toUpperCase()} Isolated Drill`}
+          </span>
+          <button onClick={closeDrill} className={`${isTwoPane || isTabletPortrait ? 'w-10 h-10 text-base' : 'w-8 h-8 text-xs'} rounded-2xl bg-transparent hover:bg-white/[0.08] text-zinc-300 font-bold flex-shrink-0 cursor-pointer`}><X className="w-3.5 h-3.5 inline-block" /></button>
+        </div>
 
-        <div className={`relative z-10 w-full ${isTwoPane ? 'max-w-6xl mx-auto flex-1 min-h-0 flex items-center py-3' : 'max-w-sm'}`}>
+        <div className={`relative z-10 w-full min-w-0 mx-auto flex-1 min-h-0 flex items-stretch overflow-hidden ${isTwoPane ? 'max-w-6xl items-center py-2' : isTabletPortrait ? 'max-w-2xl items-center py-3' : 'max-w-none'}`}>
           <div
-            className={`practice-glass-card liquid-rim-muted border border-white/15 w-full ${
+            className={`practice-glass-card liquid-rim-muted border border-white/15 w-full min-w-0 ${
               isTwoPane
                 ? 'h-full max-h-[76dvh] rounded-[2.5rem] px-8 py-5 flex items-center justify-center'
-                : 'rounded-3xl p-4 space-y-2 overflow-hidden'
+                : isTabletPortrait
+                ? 'rounded-[2.25rem] p-7 flex flex-col items-center justify-center'
+                : isLaptopFold
+                ? 'h-full min-h-0 rounded-3xl p-3.5 flex flex-col justify-between overflow-hidden'
+                : isClosedPhoneLandscape
+                ? 'h-full min-h-0 rounded-2xl px-3 py-2 flex flex-col justify-between overflow-hidden'
+                : 'h-full min-h-0 rounded-3xl p-3 flex flex-col justify-between overflow-hidden'
             }`}
           >
-            {!isTwoPane && (
-              <div data-no-timer-start="true" className="flex items-center justify-end">
-                <button onClick={closeDrill} className="w-7 h-7 rounded-2xl bg-transparent hover:bg-white/[0.08] text-zinc-300 text-xs font-bold flex-shrink-0 cursor-pointer"><X className="w-3.5 h-3.5 inline-block" /></button>
-              </div>
-            )}
 
             <CasePracticeCard
               {...sharedPracticeProps}
@@ -6904,7 +7565,7 @@ function OLLDaySuite() {
               onOpenCustomAlgEditor={() => openCustomAlgEditor(phaseKey, rawItem)}
               onToggleStopwatch={() => toggleStopwatch((sec) => recordCaseTime(phaseKey, item.id, sec))}
             >
-              <CaseWindowAvgGrid history={caseHist} isLargeScreen={isTwoPane} />
+              <CaseWindowAvgGrid history={caseHist} isLargeScreen={isTwoPane || isTabletPortrait} />
               {caseHist.length > 0 && (
                 <div data-no-timer-start="true" className="w-full flex items-center justify-between gap-2">
                   <span className="text-[9.5px] font-bold text-zinc-400">
@@ -6923,8 +7584,8 @@ function OLLDaySuite() {
           </div>
         </div>
 
-        {isTwoPane && (
-          <div data-no-timer-start="true" className="relative z-10 w-full max-w-6xl mx-auto flex items-center justify-between text-xs text-zinc-400 flex-shrink-0">
+        {(isTwoPane || isTabletPortrait) && (
+          <div data-no-timer-start="true" className={`relative z-10 w-full ${isTwoPane ? 'max-w-6xl' : 'max-w-2xl'} mx-auto flex items-center justify-between text-xs text-zinc-400 flex-shrink-0`}>
             <span>{viewportDevice.isTouchPrimary ? 'Tap anywhere outside controls to start/stop timer' : 'Click anywhere or press Spacebar to start/stop timer'}</span>
             <button
               type="button"
@@ -6957,7 +7618,7 @@ function OLLDaySuite() {
     );
 
     return (
-      <aside className="flex col-span-5 flex-col min-h-0 h-full bg-[#070f24]/75 border-l border-white/[0.09] p-5 pb-28 space-y-3.5 overflow-hidden">
+      <aside className={`flex ${viewportDevice.isBookFold ? 'col-span-1' : 'col-span-6'} w-full flex-col min-h-0 h-full bg-[#070f24]/75 border-l border-white/[0.09] p-5 lg:px-7 pb-28 space-y-3.5 overflow-hidden`}>
         <div className="flex items-center justify-between gap-2 flex-shrink-0">
           <div>
             <h2 className="text-lg font-black tracking-tight text-white">Notation &amp; Mechanics</h2>
@@ -7100,16 +7761,45 @@ function OLLDaySuite() {
     <>
       <style>{APP_GLOBAL_CSS}</style>
 
-      <div className={`min-h-[100dvh] w-full bg-midnight-marble text-slate-100 flex justify-center select-none relative overflow-hidden ${!isAppVisible ? 'app-bg-sleep' : ''}`}>
+      <div
+        style={
+          isTwoPane && viewportDevice.kind !== 'desktop'
+            ? {
+                paddingLeft: 'env(safe-area-inset-left, 0px)',
+                paddingRight: viewportDevice.isBookFold
+                  ? 'max(3.75rem, calc(env(safe-area-inset-right, 0px) + 3.25rem))'
+                  : 'env(safe-area-inset-right, 0px)'
+              }
+            : viewportDevice.kind === 'mobile'
+            ? {
+                paddingLeft: 'env(safe-area-inset-left, 0px)',
+                paddingRight: viewportDevice.isClosedPhoneLandscape
+                  ? 'max(3.75rem, calc(env(safe-area-inset-right, 0px) + 3.25rem))'
+                  : 'env(safe-area-inset-right, 0px)'
+              }
+            : undefined
+        }
+        className={`min-h-[100dvh] w-full bg-midnight-marble text-slate-100 flex ${
+          (isTwoPane && viewportDevice.kind !== 'desktop') || viewportDevice.kind === 'mobile'
+            ? 'justify-start'
+            : 'justify-center'
+        } select-none relative overflow-hidden ${!isAppVisible ? 'app-bg-sleep' : ''}`}
+      >
         <div
           className={`w-full ${
             isTwoPane
-              ? 'max-w-5xl lg:max-w-6xl h-[96dvh] my-auto rounded-[2.5rem] border border-white/[0.09] liquid-rim-muted shadow-[0_32px_90px_rgba(0,0,0,0.88)]'
+              ? viewportDevice.kind === 'desktop'
+                ? 'max-w-[1440px] h-[96dvh] my-auto rounded-[2.5rem] border border-white/[0.09] liquid-rim-muted shadow-[0_32px_90px_rgba(0,0,0,0.88)]'
+                : 'max-w-none h-[100dvh] border-r border-white/[0.12]'
+              : viewportDevice.kind === 'tablet'
+              ? 'max-w-none h-[100dvh]'
+              : viewportDevice.isTouchPrimary && viewportDevice.kind === 'mobile'
+              ? 'max-w-none h-[100dvh]'
               : 'max-w-md h-[100dvh] border-x border-white/[0.07] shadow-2xl'
           } flex flex-col relative z-10 bg-midnight-marble overflow-hidden`}
         >
           {/* PERSISTENT HEADER */}
-          <header className={`px-4 ${isTwoPane ? 'px-6' : ''} pt-4 pb-3 flex items-center justify-between gap-2 border-b border-white/[0.09] bg-[#071127]/95 flex-shrink-0 z-40`}>
+          <header className={`${isTwoPane ? 'safe-top-header-wide' : 'safe-top-header'} pb-3 flex items-center justify-between gap-2 border-b border-white/[0.09] bg-[#071127]/95 flex-shrink-0 z-40`}>
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-2xl bg-white/[0.07] border border-white/15 p-0.5 flex items-center justify-center flex-shrink-0 shadow-inner">
                 <SuneEmblemSvg className="w-full h-full" />
@@ -7143,10 +7833,12 @@ function OLLDaySuite() {
           </header>
 
           {/* RESPONSIVE WORKSPACE BODY */}
-          <div className={`flex-1 min-h-0 ${isTwoPane ? 'grid grid-cols-12' : 'flex flex-col'} overflow-hidden`}>
+          <div className={`flex-1 min-h-0 ${isTwoPane ? (viewportDevice.isBookFold ? 'grid grid-cols-2 divide-x divide-white/[0.12]' : 'grid grid-cols-12') : 'flex flex-col'} overflow-hidden`}>
             {/* LEFT PANE: MAIN DAY TRAINING & CROSS WORKSPACE */}
-            <main className={`${isTwoPane ? 'col-span-7' : 'flex-1'} min-h-0 overflow-y-auto no-scrollbar`}>
-              <div className={isTwoPane ? 'max-w-2xl mx-auto' : ''}>
+            <main
+              className={`${isTwoPane ? (viewportDevice.isBookFold ? 'col-span-1' : 'col-span-6') : 'flex-1'} min-h-0 overflow-y-auto no-scrollbar`}
+            >
+              <div className={isTwoPane && !viewportDevice.isBookFold ? 'max-w-3xl mx-auto' : viewportDevice.kind === 'tablet' && !isTwoPane ? 'max-w-3xl mx-auto px-2' : ''}>
                 {activePhase === 'cross' && (
                   <>
                     {phaseTabs.cross === 'ladder' && (
@@ -7377,7 +8069,7 @@ function OLLDaySuite() {
                     )}
 
                     {phaseTabs.cross === 'blind' && (
-                      <div className="relative p-4 sm:p-5 pb-28 space-y-3.5">
+                      <div className={`relative ${isLaptopFold ? 'h-full flex flex-col justify-between p-4 pb-24' : 'p-4 sm:p-5 pb-28 space-y-3.5'}`}>
                         {!isProUnlocked && (
                           <div className="flex items-center justify-center p-2">
                             <div className="max-w-xs w-full rounded-2xl sm:rounded-3xl liquid-glass-card liquid-rim-amber border border-orange-500/40 p-5 text-center shadow-2xl space-y-3">
@@ -7391,98 +8083,104 @@ function OLLDaySuite() {
                           </div>
                         )}
 
-                        <div className={!isProUnlocked ? 'opacity-40 pointer-events-none select-none space-y-4' : 'space-y-4'}>
-                          <div className="flex items-center justify-between">
-                            <div>
-                              <h2 className="text-2xl font-black tracking-tight text-white">Blind Inspection</h2>
+                        <div className={`${!isProUnlocked ? 'opacity-40 pointer-events-none select-none' : ''} ${isLaptopFold ? 'flex-1 min-h-0 flex flex-col justify-between divide-y divide-white/15' : 'space-y-4'}`}>
+                          {/* TOP HALF SCREEN (Above Hinge in Folded Mode): Inspection Timer Readout & Scramble Cue */}
+                          <div className={isLaptopFold ? 'flex-1 min-h-0 flex flex-col justify-center gap-2.5 pb-3 overflow-y-auto no-scrollbar' : 'space-y-4'}>
+                            <div className="flex items-center justify-between">
+                              <div>
+                                <h2 className="text-2xl font-black tracking-tight text-white">Blind Inspection</h2>
+                              </div>
+                              <button type="button" onClick={() => { emitBeep(540); setActiveModal('blindHelp'); }} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 text-[11px] font-bold active:scale-95 transition-all cursor-pointer">
+                                <span className="w-4 h-4 rounded-2xl bg-orange-500/20 flex items-center justify-center text-[10px] font-black">?</span>
+                                <span>How It Works</span>
+                              </button>
                             </div>
-                            <button type="button" onClick={() => { emitBeep(540); setActiveModal('blindHelp'); }} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 text-[11px] font-bold active:scale-95 transition-all cursor-pointer">
-                              <span className="w-4 h-4 rounded-2xl bg-orange-500/20 flex items-center justify-center text-[10px] font-black">?</span>
-                              <span>How It Works</span>
-                            </button>
-                          </div>
 
-                          <div className="liquid-glass-card liquid-rim-amber border border-white/10 rounded-3xl p-6 shadow-xl text-center">
-                            <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-400">WCA Inspection Timer</span>
-                            <div ref={inspectionDisplayRef} className="font-timer text-5xl font-black text-white my-3">{inspectionLeftRef.current.toFixed(1)}</div>
-                            <p className="text-xs font-bold text-orange-400">
-                              {blindState === 'idle' && 'Tap Start 15s Countdown to inspect'}
-                              {blindState === 'inspecting' && 'Inspecting — Hold both pads 0.35s to arm'}
-                              {blindState === 'readying' && 'Holding pads... keep holding'}
-                              {blindState === 'armed' && 'ARMED! Release pads to close visor'}
-                              {blindState === 'done' && 'Run complete — log result below'}
-                            </p>
-                          </div>
-
-                          {blindState === 'idle' && (
-                            <button onClick={() => { emitBeep(800); inspectionLeftRef.current = 15.0; if (inspectionDisplayRef.current) inspectionDisplayRef.current.textContent = '15.0'; setBlindState('inspecting'); }} className="w-full py-4 rounded-2xl bg-gradient-to-r from-orange-600 to-amber-500 text-slate-950 font-black text-xs uppercase tracking-wider shadow-lg active:scale-95 cursor-pointer">
-                              Start 15s Countdown
-                            </button>
-                          )}
-
-                          <div onContextMenu={(e) => e.preventDefault()} style={{ touchAction: 'none' }} className={`liquid-glass-well border border-white/10 rounded-3xl p-5 shadow-inner select-none transition-opacity ${blindState === 'idle' ? 'opacity-40 pointer-events-none' : 'opacity-100'}`}>
-                            <p className="text-[10px] font-bold uppercase tracking-widest text-zinc-400 text-center mb-3">Speedstack Touch Pads (Hold Both Thumbs &amp; Release)</p>
-                            <div className="grid grid-cols-2 gap-3">
-                              {[{ side: 'left', label: 'LEFT THUMB', held: leftPadHeld, setHeld: setLeftPadHeld, freq: 520 }, { side: 'right', label: 'RIGHT THUMB', held: rightPadHeld, setHeld: setRightPadHeld, freq: 560 }].map((pad) => (
-                                <div
-                                  key={pad.side}
-                                  onPointerDown={(e) => {
-                                    e.preventDefault();
-                                    if (e.pointerType === 'mouse') { emitBeep(pad.freq, 'sine', 0.04, 0.06); setLeftPadHeld(true); setRightPadHeld(true); return; }
-                                    e.currentTarget.setPointerCapture?.(e.pointerId);
-                                    if (!pad.held) emitBeep(pad.freq, 'sine', 0.04, 0.06);
-                                    pad.setHeld(true);
-                                  }}
-                                  onPointerUp={(e) => {
-                                    e.preventDefault();
-                                    if (e.pointerType === 'mouse') { setLeftPadHeld(false); setRightPadHeld(false); return; }
-                                    pad.setHeld(false);
-                                  }}
-                                  onPointerCancel={() => pad.setHeld(false)}
-                                  className={`h-28 rounded-2xl border-2 flex flex-col items-center justify-center gap-1.5 font-black text-[10px] tracking-widest transition-all cursor-pointer touch-none ${
-                                    blindState === 'armed' ? 'bg-green-500/25 border-green-400 text-green-300 shadow-[0_0_24px_rgba(34,197,94,0.35)] scale-[1.02]' :
-                                    pad.held ? 'bg-orange-500/25 border-orange-400 text-orange-200 scale-[0.98]' : 'bg-white/[0.04] border-white/10 text-zinc-400'
-                                  }`}
-                                >
-                                  <span>{pad.label}</span>
-                                  <span className="text-[9px] font-bold opacity-80">{blindState === 'armed' ? <>READY <Check className="w-3 h-3 inline-block -mt-0.5" /></> : pad.held ? <>HOLDING <span className="inline-block w-1.5 h-1.5 rounded-full bg-orange-400 align-middle" /></> : 'TOUCH'}</span>
-                                </div>
-                              ))}
+                            <div className={`liquid-glass-card liquid-rim-amber border border-white/10 rounded-3xl ${isLaptopFold ? 'p-4' : 'p-6'} shadow-xl text-center`}>
+                              <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-400">WCA Inspection Timer</span>
+                              <div ref={inspectionDisplayRef} className={`font-timer ${isLaptopFold ? 'text-4xl my-1.5' : 'text-5xl my-3'} font-black text-white`}>{inspectionLeftRef.current.toFixed(1)}</div>
+                              <p className="text-xs font-bold text-orange-400">
+                                {blindState === 'idle' && 'Tap Start 15s Countdown to inspect'}
+                                {blindState === 'inspecting' && 'Inspecting — Hold both pads 0.35s to arm'}
+                                {blindState === 'readying' && 'Holding pads... keep holding'}
+                                {blindState === 'armed' && 'ARMED! Release pads to close visor'}
+                                {blindState === 'done' && 'Run complete — log result below'}
+                              </p>
                             </div>
                           </div>
 
-                          {blindState === 'done' && (
-                            <div className="liquid-glass-card liquid-rim-muted border border-white/10 rounded-2xl p-4 space-y-2">
-                              <span className="text-xs font-bold text-zinc-300 block">Log Execution Result:</span>
-                              <div className="grid grid-cols-3 gap-2">
-                                {['Clean', '+2', 'DNF'].map((res) => (
-                                  <button
-                                    key={res}
-                                    onClick={() => {
-                                      emitBeep(600);
-                                      setBlindLogs((l) => [{ id: Date.now(), result: res, time: `${(15 - inspectionLeftRef.current).toFixed(1)}s insp` }, ...l.slice(0, 7)]);
-                                      inspectionLeftRef.current = 15.0; if (inspectionDisplayRef.current) inspectionDisplayRef.current.textContent = '15.0'; setBlindState('idle');
+                          {/* BOTTOM HALF SCREEN (Below Hinge in Folded Mode): Start 15s Countdown + Speedstack Thumb Pads */}
+                          <div className={isLaptopFold ? 'flex-1 min-h-0 flex flex-col justify-center gap-2.5 pt-3' : 'space-y-4'}>
+                            {blindState === 'idle' && (
+                              <button onClick={() => { emitBeep(800); inspectionLeftRef.current = 15.0; if (inspectionDisplayRef.current) inspectionDisplayRef.current.textContent = '15.0'; setBlindState('inspecting'); }} className="w-full py-4 rounded-2xl bg-gradient-to-r from-orange-600 to-amber-500 text-slate-950 font-black text-xs uppercase tracking-wider shadow-lg active:scale-95 cursor-pointer">
+                                Start 15s Countdown
+                              </button>
+                            )}
+
+                            <div onContextMenu={(e) => e.preventDefault()} style={{ touchAction: 'none' }} className={`liquid-glass-well border border-white/10 rounded-3xl ${isLaptopFold ? 'p-3.5 flex-1 flex flex-col justify-center' : 'p-5'} shadow-inner select-none transition-opacity ${blindState === 'idle' ? 'opacity-40 pointer-events-none' : 'opacity-100'}`}>
+                              <p className="text-[10px] font-bold uppercase tracking-widest text-zinc-400 text-center mb-2.5">Speedstack Touch Pads (Hold Both Thumbs &amp; Release)</p>
+                              <div className={`grid grid-cols-2 gap-3 ${isLaptopFold ? 'flex-1 min-h-[88px]' : ''}`}>
+                                {[{ side: 'left', label: 'LEFT THUMB', held: leftPadHeld, setHeld: setLeftPadHeld, freq: 520 }, { side: 'right', label: 'RIGHT THUMB', held: rightPadHeld, setHeld: setRightPadHeld, freq: 560 }].map((pad) => (
+                                  <div
+                                    key={pad.side}
+                                    onPointerDown={(e) => {
+                                      e.preventDefault();
+                                      if (e.pointerType === 'mouse') { emitBeep(pad.freq, 'sine', 0.04, 0.06); setLeftPadHeld(true); setRightPadHeld(true); return; }
+                                      e.currentTarget.setPointerCapture?.(e.pointerId);
+                                      if (!pad.held) emitBeep(pad.freq, 'sine', 0.04, 0.06);
+                                      pad.setHeld(true);
                                     }}
-                                    className="py-2.5 rounded-2xl bg-transparent hover:bg-white/[0.08] text-xs font-black text-white cursor-pointer"
+                                    onPointerUp={(e) => {
+                                      e.preventDefault();
+                                      if (e.pointerType === 'mouse') { setLeftPadHeld(false); setRightPadHeld(false); return; }
+                                      pad.setHeld(false);
+                                    }}
+                                    onPointerCancel={() => pad.setHeld(false)}
+                                    className={`${isLaptopFold ? 'h-full min-h-[84px]' : 'h-28'} rounded-2xl border-2 flex flex-col items-center justify-center gap-1.5 font-black text-[10px] tracking-widest transition-all cursor-pointer touch-none ${
+                                      blindState === 'armed' ? 'bg-green-500/25 border-green-400 text-green-300 shadow-[0_0_24px_rgba(34,197,94,0.35)] scale-[1.02]' :
+                                      pad.held ? 'bg-orange-500/25 border-orange-400 text-orange-200 scale-[0.98]' : 'bg-white/[0.04] border-white/10 text-zinc-400'
+                                    }`}
                                   >
-                                    {res}
-                                  </button>
+                                    <span>{pad.label}</span>
+                                    <span className="text-[9px] font-bold opacity-80">{blindState === 'armed' ? <>READY <Check className="w-3 h-3 inline-block -mt-0.5" /></> : pad.held ? <>HOLDING <span className="inline-block w-1.5 h-1.5 rounded-full bg-orange-400 align-middle" /></> : 'TOUCH'}</span>
+                                  </div>
                                 ))}
                               </div>
                             </div>
-                          )}
 
-                          {blindLogs.length > 0 && (
-                            <div className="space-y-1.5">
-                              <span className="text-[10px] font-black uppercase tracking-widest text-zinc-400">Recent Runs</span>
-                              {blindLogs.map((log) => (
-                                <div key={log.id} className="flex items-center justify-between liquid-glass-well rounded-xl px-4 py-2 text-xs">
-                                  <span className="font-bold text-white">{log.result}</span>
-                                  <span className="font-mono text-zinc-400">{log.time}</span>
+                            {blindState === 'done' && (
+                              <div className="liquid-glass-card liquid-rim-muted border border-white/10 rounded-2xl p-3.5 space-y-2">
+                                <span className="text-xs font-bold text-zinc-300 block">Log Execution Result:</span>
+                                <div className="grid grid-cols-3 gap-2">
+                                  {['Clean', '+2', 'DNF'].map((res) => (
+                                    <button
+                                      key={res}
+                                      onClick={() => {
+                                        emitBeep(600);
+                                        setBlindLogs((l) => [{ id: Date.now(), result: res, time: `${(15 - inspectionLeftRef.current).toFixed(1)}s insp` }, ...l.slice(0, 7)]);
+                                        inspectionLeftRef.current = 15.0; if (inspectionDisplayRef.current) inspectionDisplayRef.current.textContent = '15.0'; setBlindState('idle');
+                                      }}
+                                      className="py-2 rounded-2xl bg-transparent hover:bg-white/[0.08] text-xs font-black text-white cursor-pointer"
+                                    >
+                                      {res}
+                                    </button>
+                                  ))}
                                 </div>
-                              ))}
-                            </div>
-                          )}
+                              </div>
+                            )}
+
+                            {!isLaptopFold && blindLogs.length > 0 && (
+                              <div className="space-y-1.5">
+                                <span className="text-[10px] font-black uppercase tracking-widest text-zinc-400">Recent Runs</span>
+                                {blindLogs.map((log) => (
+                                  <div key={log.id} className="flex items-center justify-between liquid-glass-well rounded-xl px-4 py-2 text-xs">
+                                    <span className="font-bold text-white">{log.result}</span>
+                                    <span className="font-mono text-zinc-400">{log.time}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </div>
                     )}
@@ -7584,8 +8282,18 @@ function OLLDaySuite() {
           {/* SADDLE-NOTCHED LIQUID GLASS BOTTOM DOCK + ALL-ORANGE 3x3 LIQUID PHASE SWITCHER */}
           {(() => {
             const vpW = viewportDevice.width || (isTwoPane ? 1024 : 390);
-            const containerW = isTwoPane ? Math.min(1152, vpW) : Math.min(448, vpW);
-            const dw = Math.max(300, containerW - (isTwoPane ? 48 : 28));
+            const sideDockReserve =
+              (isTwoPane && viewportDevice.isBookFold) || viewportDevice.isClosedPhoneLandscape
+                ? 60
+                : 0;
+            const effectiveVpW = Math.max(260, vpW - sideDockReserve);
+            const containerW = isTwoPane
+              ? (viewportDevice.kind === 'desktop' ? Math.min(1440, effectiveVpW) : effectiveVpW)
+              : viewportDevice.kind === 'tablet' || viewportDevice.isTouchPrimary
+              ? effectiveVpW
+              : Math.min(448, vpW);
+            const fallbackDw = Math.max(240, containerW - (isTwoPane ? 48 : 24));
+            const dw = measuredDockW >= 200 ? measuredDockW : fallbackDw;
             const dh = 62;
             const cx = dw / 2;
             const cradleHalfW = 31; // 26px half-switcher + 5px uniform left/right clearance
@@ -7620,14 +8328,17 @@ function OLLDaySuite() {
             ].join(' ');
 
             return (
-              <nav className={`pointer-events-none absolute inset-x-0 bottom-0 z-40 pt-7 pb-4 ${isTwoPane ? 'px-6' : 'px-3.5'}`}>
-                <div className="pointer-events-auto relative w-full">
-                  {/* Liquid Pour Phase Expansion Pill (C • F • O • P) */}
+              <nav
+                className={`pointer-events-none absolute inset-x-0 bottom-0 z-40 pt-7 ${isTwoPane ? 'safe-bottom-dock-wide' : 'safe-bottom-dock'}`}
+              >
+                <div ref={dockInnerRef} className="pointer-events-auto relative w-full">
+                  {/* Liquid Glass Phase Expansion Pill (C • F • O • P) */}
                   <div
-                    className={`liquid-pour-container absolute left-1/2 -top-16 z-30 flex items-center gap-1.5 px-2.5 py-1.5 bg-[#091229]/75 border border-white/15 shadow-[0_18px_44px_rgba(0,0,0,0.85),0_0_24px_rgba(249,115,22,0.28)] ${
-                      cfopMenuOpen ? 'backdrop-blur-2xl liquid-pour-open' : 'liquid-pour-closed'
+                    className={`liquid-pour-container liquid-glass-uv absolute left-1/2 -top-16 z-30 flex items-center gap-1.5 px-2.5 py-1.5 border border-white/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_20px_48px_rgba(0,0,0,0.75),0_0_28px_rgba(249,115,22,0.32)] overflow-hidden ${
+                      cfopMenuOpen ? 'liquid-pour-open' : 'liquid-pour-closed'
                     }`}
                   >
+                    <span className="pointer-events-none absolute inset-x-3 top-0 h-px bg-gradient-to-r from-transparent via-white/70 to-transparent" />
                     {[
                       { key: 'cross', label: 'C', title: 'Cross' },
                       { key: 'f2l', label: 'F', title: 'F2L' },
@@ -7644,10 +8355,10 @@ function OLLDaySuite() {
                             setCfopMenuOpen(false);
                             setActivePhase(p.key);
                           }}
-                          className={`liquid-droplet-item px-3.5 py-1.5 text-xs font-black tracking-wider cursor-pointer flex items-center gap-1 ${
+                          className={`liquid-droplet-item relative px-3.5 py-1.5 text-xs font-black tracking-wider cursor-pointer flex items-center gap-1 ${
                             isActive
-                              ? 'bg-gradient-to-r from-orange-500 to-amber-400 text-slate-950 shadow-[0_4px_14px_rgba(249,115,22,0.55)]'
-                              : 'bg-transparent text-zinc-200 hover:bg-white/[0.1] hover:text-white'
+                              ? 'bg-gradient-to-r from-orange-500 via-amber-400 to-orange-400 text-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_6px_18px_rgba(249,115,22,0.55)]'
+                              : 'liquid-glass-uv-well border border-white/10 text-zinc-100 hover:border-white/30 hover:bg-white/[0.14] hover:text-white'
                           }`}
                         >
                           <span>{p.label}</span>
@@ -7657,7 +8368,7 @@ function OLLDaySuite() {
                     })}
                   </div>
 
-                  {/* Elevated All-Orange 3x3 Rubik's Cube Phase Switcher Seated Inside Saddle Notch */}
+                  {/* Elevated Liquid Glass 3x3 Rubik's Cube Phase Switcher Seated Inside Saddle Notch */}
                   <button
                     type="button"
                     onClick={() => {
@@ -7666,58 +8377,61 @@ function OLLDaySuite() {
                     }}
                     aria-label="Switch CFOP Phase"
                     title={`Active Phase: ${activePhase.toUpperCase()} — Tap to Switch C / F / O / P`}
-                    className={`absolute left-1/2 -translate-x-1/2 -top-[18px] z-20 w-[52px] h-[52px] rounded-2xl border transition-all duration-300 flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-95 ${
+                    className={`liquid-glass-uv absolute left-1/2 -translate-x-1/2 -top-[18px] z-20 w-[52px] h-[52px] rounded-2xl border overflow-hidden transition-all duration-300 flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-95 ${
                       cfopMenuOpen
-                        ? 'bg-gradient-to-b from-orange-500/40 to-[#16100c] border-orange-400 shadow-[0_0_28px_rgba(249,115,22,0.65)] scale-105'
-                        : 'bg-gradient-to-b from-[#231812] to-[#0b0d15] border-orange-500/50 shadow-[0_8px_24px_rgba(249,115,22,0.4)] hover:border-orange-400'
+                        ? 'border-orange-300/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),inset_0_0_14px_rgba(249,115,22,0.38),0_0_30px_rgba(249,115,22,0.68)] scale-105'
+                        : 'border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.5),inset_0_-1px_0_rgba(251,146,60,0.35),0_10px_26px_rgba(0,0,0,0.55),0_0_20px_rgba(249,115,22,0.36)] hover:border-orange-300/75'
                     }`}
                   >
-                    <div className="grid grid-cols-3 gap-[2.5px] p-1">
+                    <span className="pointer-events-none absolute inset-x-1.5 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/80 to-transparent" />
+                    <span className="pointer-events-none absolute -top-2 -left-2 w-9 h-7 rounded-full bg-white/20 blur-[4px]" />
+                    <div className="relative z-10 grid grid-cols-3 gap-[2.5px] p-1">
                       {Array.from({ length: 9 }).map((_, sqIdx) => (
                         <span
                           key={sqIdx}
                           className={`w-[7px] h-[7px] rounded-[2px] ${
                             sqIdx === 4
-                              ? 'bg-amber-300 shadow-[0_0_6px_rgba(251,191,36,0.9)]'
-                              : 'bg-orange-500'
+                              ? 'bg-amber-300 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.85),0_0_7px_rgba(251,191,36,0.95)]'
+                              : 'bg-orange-500 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.55)]'
                           }`}
                         />
                       ))}
                     </div>
-                    <span className="text-[8px] font-black uppercase tracking-widest text-orange-300 leading-none">
+                    <span className="relative z-10 text-[8px] font-black uppercase tracking-widest text-orange-200 drop-shadow-[0_1px_2px_rgba(0,0,0,0.75)] leading-none">
                       {activePhase === 'cross' ? 'C' : activePhase === 'f2l' ? 'F' : activePhase === 'oll' ? 'O' : 'P'}
                     </span>
                   </button>
 
-                  {/* SVG ClipPath for Exact Concentric Saddle-Notched Glass Bar */}
-                  <svg width="0" height="0" className="absolute pointer-events-none">
-                    <defs>
-                      <clipPath id="olldaySaddleDockClip" clipPathUnits="objectBoundingBox">
-                        <path d={normClipPath} />
-                      </clipPath>
-                    </defs>
-                  </svg>
-
-                  {/* High-Legibility Liquid Glass Saddle Dock */}
-                  <div
-                    style={{
-                      clipPath: 'url(#olldaySaddleDockClip)',
-                      WebkitClipPath: 'url(#olldaySaddleDockClip)'
-                    }}
-                    className="relative liquid-glass-dock h-[62px] rounded-[1.35rem] px-2 flex items-center shadow-[0_20px_44px_rgba(0,0,0,0.85)]"
-                  >
-                    {/* Specular Glass Top & Notch Rim Stroke */}
+                  {/* High-Legibility Liquid Glass Saddle Dock (Resolution-Independent SVG Saddle Shape) */}
+                  <div className="relative w-full h-[62px] px-1.5 sm:px-2 flex items-center drop-shadow-[0_18px_36px_rgba(0,0,0,0.82)]">
                     <svg viewBox={`0 0 ${dw} ${dh}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full">
+                      <defs>
+                        <linearGradient id="olldayDockFillGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                          <stop offset="0%" stopColor="rgba(255, 255, 255, 0.14)" />
+                          <stop offset="35%" stopColor="rgba(14, 22, 46, 0.88)" />
+                          <stop offset="70%" stopColor="rgba(18, 22, 44, 0.90)" />
+                          <stop offset="100%" stopColor="rgba(251, 146, 60, 0.16)" />
+                        </linearGradient>
+                      </defs>
                       <path
-                        d={rimStrokePath}
-                        fill="none"
+                        d={[
+                          ...buildNotchSegments((x) => x, (y) => y, 0.75),
+                          `Q ${dw},${0.75} ${dw},${outerR}`,
+                          `L ${dw},${dh - outerR}`,
+                          `Q ${dw},${dh - 0.75} ${dw - outerR},${dh - 0.75}`,
+                          `L ${outerR},${dh - 0.75}`,
+                          `Q ${0},${dh - 0.75} ${0},${dh - outerR}`,
+                          `L ${0},${outerR}`,
+                          `Q ${0},${0.75} ${outerR},${0.75} Z`
+                        ].join(' ')}
+                        fill="url(#olldayDockFillGrad)"
                         stroke="rgba(255,255,255,0.24)"
                         strokeWidth="1.25"
                         vectorEffect="non-scaling-stroke"
                       />
                     </svg>
 
-                    <div className="w-full grid grid-cols-5 items-center gap-1">
+                    <div className="relative z-10 w-full grid grid-cols-5 items-center gap-0.5 sm:gap-1">
                       {(activePhase === 'cross'
                         ? [
                             { id: 'ladder', label: 'Ladder', Icon: AlignJustify },
@@ -7747,7 +8461,7 @@ function OLLDaySuite() {
                               setCfopMenuOpen(false);
                               setTabForPhase(activePhase, id);
                             }}
-                            className={`py-2 px-2 ${id === 'blind' ? 'rounded-xl md:rounded-full' : 'rounded-full'} flex flex-col items-center justify-center gap-0.5 text-[9.5px] font-black uppercase tracking-tight whitespace-nowrap transition-all cursor-pointer ${
+                            className={`py-2 px-1 sm:px-2 min-w-0 ${id === 'blind' ? 'rounded-xl md:rounded-full' : 'rounded-full'} flex flex-col items-center justify-center gap-0.5 text-[8.5px] sm:text-[9.5px] font-black uppercase tracking-tighter sm:tracking-tight whitespace-nowrap transition-all cursor-pointer ${
                               isSelected
                                 ? 'bg-orange-500/22 text-orange-200 shadow-[0_0_18px_rgba(249,115,22,0.24)]'
                                 : 'text-zinc-300/85 hover:text-white hover:bg-white/[0.06]'
@@ -7772,7 +8486,7 @@ function OLLDaySuite() {
             onPointerDown={handleFullTimerScreenTap}
             onClick={handleFullTimerScreenTap}
             style={{ touchAction: 'manipulation' }}
-            className="fixed inset-0 z-[290] bg-midnight-marble flex flex-col justify-between p-6 select-none cursor-pointer"
+            className={`fixed inset-0 z-[290] bg-midnight-marble flex flex-col justify-between ${isTwoPane ? 'safe-overlay-pad-wide' : 'safe-overlay-pad'} select-none cursor-pointer`}
           >
 
             <div onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} className="relative z-10 max-w-md w-full mx-auto space-y-3">
@@ -7815,10 +8529,25 @@ function OLLDaySuite() {
         {authScreenOpen && (() => {
           const baseReel = HERO_CFOP_REEL_BASE[landingStepIdx % HERO_CFOP_REEL_BASE.length];
           const activeReel = { ...baseReel, yaw: -35 + landingStepIdx * 90 };
-          const savedAccountKeys = Array.from(new Set(['Demo', ...deviceAccountKeys.filter((k) => Boolean(users[k]))])).filter((k) => Boolean(users[k]));
+          const savedAccountKeys = Array.from(new Set(deviceAccountKeys.filter((k) => k !== 'Demo' && Boolean(users[k]))));
 
           return (
-            <div className="fixed inset-0 z-[255] bg-midnight-marble flex flex-col justify-between overflow-y-auto no-scrollbar">
+            <div
+              style={
+                (isTwoPane && viewportDevice.kind !== 'desktop') || viewportDevice.isClosedPhoneLandscape
+                  ? {
+                      paddingLeft: 'env(safe-area-inset-left, 0px)',
+                      paddingRight: 'max(3.75rem, calc(env(safe-area-inset-right, 0px) + 3.25rem))'
+                    }
+                  : viewportDevice.isTouchPrimary && viewportDevice.kind === 'mobile'
+                  ? {
+                      paddingLeft: 'env(safe-area-inset-left, 0px)',
+                      paddingRight: 'env(safe-area-inset-right, 0px)'
+                    }
+                  : undefined
+              }
+              className="fixed inset-0 z-[255] bg-midnight-marble flex flex-col justify-between overflow-y-auto no-scrollbar"
+            >
               {/* Looping 3D CFOP Spatial Showcase Backdrop */}
               <div className="pointer-events-none fixed inset-0 overflow-hidden z-0">
                 <div
@@ -7841,13 +8570,22 @@ function OLLDaySuite() {
                 />
               </div>
 
-              {/* Minimal Landing Top Bar */}
-              <div className="relative z-10 w-full max-w-md md:max-w-2xl mx-auto px-5 pt-5 pb-2 flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-orange-500/25 via-white/10 to-purple-500/15 border border-white/25 p-0.5 flex items-center justify-center shadow-[0_0_20px_rgba(249,115,22,0.32)]">
+              {/* Minimal Landing Top Bar (Safe-Area Padded for Folded Camera Island & Landscape Side Dock) */}
+              <div
+                style={{
+                  paddingTop: isTwoPane || viewportDevice.isClosedPhoneLandscape
+                    ? 'max(1.25rem, calc(env(safe-area-inset-top, 0px) + 0.85rem))'
+                    : 'max(3rem, calc(env(safe-area-inset-top, 0px) + 1.35rem))',
+                  paddingLeft: 'max(1.25rem, calc(env(safe-area-inset-left, 0px) + 1.25rem))',
+                  paddingRight: 'max(1.35rem, calc(env(safe-area-inset-right, 0px) + 1.25rem))'
+                }}
+                className="relative z-10 w-full max-w-md md:max-w-4xl mx-auto pb-2 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-orange-500/25 via-white/10 to-purple-500/15 border border-white/25 p-0.5 flex items-center justify-center flex-shrink-0 shadow-[0_0_20px_rgba(249,115,22,0.32)]">
                     <SuneEmblemSvg className="w-full h-full" />
                   </div>
-                  <span className="text-sm font-black tracking-tight text-white">
+                  <span className="text-sm font-black tracking-tight text-white truncate">
                     OLLDay <span className="text-orange-400">Everyday</span>
                   </span>
                 </div>
@@ -7856,7 +8594,7 @@ function OLLDaySuite() {
                   <button
                     type="button"
                     onClick={() => { emitBeep(520); setAuthErrorMsg(''); setAuthMode('signin'); }}
-                    className="px-3.5 py-1.5 rounded-xl bg-transparent hover:bg-white/[0.08] text-[11px] font-bold text-zinc-200 transition-all cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-xs font-black text-white flex-shrink-0 transition-all cursor-pointer"
                   >
                     Sign In
                   </button>
@@ -7864,7 +8602,7 @@ function OLLDaySuite() {
                   <button
                     type="button"
                     onClick={() => { emitBeep(460); setAuthErrorMsg(''); setAuthMode('landing'); }}
-                    className="px-3.5 py-1.5 rounded-xl bg-transparent hover:bg-white/[0.08] text-[11px] font-bold text-zinc-300 hover:text-white transition-all cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-xs font-black text-zinc-200 hover:text-white flex-shrink-0 transition-all cursor-pointer"
                   >
                     <ArrowLeft className="w-3.5 h-3.5 inline-block mr-1 -mt-0.5" />Back
                   </button>
@@ -7872,11 +8610,11 @@ function OLLDaySuite() {
               </div>
 
               {/* Main Hero & Action Stage */}
-              <div className="relative z-10 w-full max-w-md md:max-w-lg mx-auto px-5 my-auto py-4 flex flex-col items-center">
+              <div className={`relative z-10 w-full ${isTwoPane ? 'max-w-5xl px-6' : isTabletPortrait ? 'max-w-2xl px-8' : 'max-w-md px-5'} mx-auto my-auto py-4 flex flex-col items-center justify-center`}>
                 {authMode === 'landing' && (
-                  <div className="w-full flex flex-col items-center text-center space-y-5">
+                  <div className={`w-full ${isTwoPane ? 'grid grid-cols-12 gap-8 items-center text-left' : isTabletPortrait ? 'flex flex-col items-center text-center space-y-8' : 'flex flex-col items-center text-center space-y-5'}`}>
                     {/* Looping 3D Cube Showcase Stage (Simulates Live Video Reel) */}
-                    <div className="relative w-full max-w-[310px] rounded-3xl liquid-glass-card liquid-rim-amber border border-orange-500/30 p-4 shadow-[0_14px_36px_rgba(0,0,0,0.4)] overflow-hidden">
+                    <div className={`${isTwoPane ? 'col-span-6 max-w-[400px] mx-auto p-5' : isTabletPortrait ? 'max-w-[440px] p-6' : 'max-w-[310px] p-4'} relative w-full rounded-3xl liquid-glass-card liquid-rim-amber border border-orange-500/30 shadow-[0_14px_36px_rgba(0,0,0,0.4)] overflow-hidden`}>
                       <div className="flex items-center justify-between mb-1">
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-orange-500/15 border border-orange-500/35 text-[9.5px] font-black uppercase tracking-widest text-orange-300">
                           <span className="w-1.5 h-1.5 rounded-full bg-orange-400 shadow-[0_0_8px_rgba(251,146,60,0.9)]" />
@@ -7885,22 +8623,24 @@ function OLLDaySuite() {
                         <span className="text-[10px] font-mono font-bold text-zinc-400">{activeReel.metric}</span>
                       </div>
 
-                      <div className="relative h-36 flex items-center justify-center hero-cube-float">
+                      <div className={`relative ${isTwoPane ? 'h-48' : isTabletPortrait ? 'h-56' : 'h-36'} flex items-center justify-center hero-cube-float`}>
                         <div
-                          className="pointer-events-none absolute w-32 h-32 rounded-full"
+                          className="pointer-events-none absolute w-40 h-40 rounded-full"
                           style={{ background: 'radial-gradient(circle, rgba(249, 115, 22, 0.24) 0%, rgba(249, 115, 22, 0) 70%)' }}
                         />
-                        {activeReel.mode === 'cross' ? (
-                          <CrossSpatial3DCube scramble={activeReel.scramble} yaw={activeReel.yaw} pitch={activeReel.pitch} isDragging={false} />
-                        ) : activeReel.mode === 'f2l' ? (
-                          <F2LSpatial3DCube setupScramble={activeReel.scramble} yaw={activeReel.yaw} pitch={activeReel.pitch} isDragging={false} />
-                        ) : (
-                          <Spatial3DCube stickers={simulateCrossCubeState(activeReel.scramble)} yaw={activeReel.yaw} pitch={activeReel.pitch} isDragging={false} />
-                        )}
+                        <div style={isTwoPane ? { transform: 'scale(1.22)' } : isTabletPortrait ? { transform: 'scale(1.38)' } : undefined}>
+                          {activeReel.mode === 'cross' ? (
+                            <CrossSpatial3DCube scramble={activeReel.scramble} yaw={activeReel.yaw} pitch={activeReel.pitch} isDragging={false} />
+                          ) : activeReel.mode === 'f2l' ? (
+                            <F2LSpatial3DCube setupScramble={activeReel.scramble} yaw={activeReel.yaw} pitch={activeReel.pitch} isDragging={false} />
+                          ) : (
+                            <Spatial3DCube stickers={simulateCrossCubeState(activeReel.scramble)} yaw={activeReel.yaw} pitch={activeReel.pitch} isDragging={false} />
+                          )}
+                        </div>
                       </div>
 
-                      <div className="flex items-center justify-between pt-1 border-t border-white/10">
-                        <span className="text-xs font-black text-white">{activeReel.title}</span>
+                      <div className="flex items-center justify-between pt-1.5 border-t border-white/10">
+                        <span className={`${isTabletPortrait ? 'text-sm' : 'text-xs'} font-black text-white`}>{activeReel.title}</span>
                         <div className="flex items-center gap-1">
                           {HERO_CFOP_REEL_BASE.map((item, idx) => (
                             <button
@@ -7917,25 +8657,26 @@ function OLLDaySuite() {
                       </div>
                     </div>
 
-                    {/* Strong Headline & Value Proposition */}
-                    <div className="space-y-2.5 px-1">
-                      <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white leading-[1.08]">
-                        Master CFOP in <span className="text-transparent bg-clip-text bg-gradient-to-r from-orange-400 via-amber-300 to-orange-500">10 Minutes a Day.</span>
-                      </h1>
-                      <p className="text-xs sm:text-sm text-zinc-300/90 max-w-sm mx-auto leading-relaxed">
-                        Interactive 3D Cross &amp; F2L drills, 123 bite-sized algorithms with inline fingertricks, and millisecond PB tracking.
-                      </p>
-                    </div>
+                    <div className={`${isTwoPane ? 'col-span-6 flex flex-col items-start space-y-5' : isTabletPortrait ? 'w-full flex flex-col items-center space-y-6' : 'w-full flex flex-col items-center space-y-5'}`}>
+                      {/* Strong Headline & Value Proposition */}
+                      <div className={`space-y-3 ${isTwoPane ? '' : 'px-1'}`}>
+                        <h1 className={`${isTwoPane ? 'text-4xl lg:text-5xl' : isTabletPortrait ? 'text-5xl' : 'text-3xl sm:text-4xl'} font-black tracking-tight text-white leading-[1.08]`}>
+                          Master CFOP in <span className="text-transparent bg-clip-text bg-gradient-to-r from-orange-400 via-amber-300 to-orange-500">10 Minutes a Day.</span>
+                        </h1>
+                        <p className={`${isTwoPane ? 'text-sm lg:text-base max-w-md' : isTabletPortrait ? 'text-base max-w-lg mx-auto' : 'text-xs sm:text-sm max-w-sm mx-auto'} text-zinc-300/90 leading-relaxed`}>
+                          Interactive 3D Cross &amp; F2L drills, 123 bite-sized algorithms with inline fingertricks, and millisecond PB tracking.
+                        </p>
+                      </div>
 
-                    {/* Single Prominent Sign-Up CTA */}
-                    <div className="w-full max-w-xs space-y-2.5 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => { emitBeep(720, 'sine', 0.08); setAuthErrorMsg(''); setAuthMode('signup'); }}
-                        className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-slate-950 font-black text-sm uppercase tracking-wider shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_14px_34px_rgba(249,115,22,0.42)] active:scale-[0.98] transition-all cursor-pointer"
-                      >
-                        Start Training Free <ArrowRight className="w-4 h-4 inline-block ml-1 -mt-0.5" />
-                      </button>
+                      {/* Single Prominent Sign-Up CTA */}
+                      <div className={`w-full ${isTwoPane ? 'max-w-sm' : isTabletPortrait ? 'max-w-md' : 'max-w-xs'} space-y-3 pt-1`}>
+                        <button
+                          type="button"
+                          onClick={() => { emitBeep(720, 'sine', 0.08); setAuthErrorMsg(''); setAuthMode('signup'); }}
+                          className={`w-full ${isTabletPortrait ? 'py-4.5 px-7 text-base' : 'py-4 px-6 text-sm'} rounded-2xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-slate-950 font-black uppercase tracking-wider shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_14px_34px_rgba(249,115,22,0.42)] active:scale-[0.98] transition-all cursor-pointer`}
+                        >
+                          Start Training Free <ArrowRight className="w-4 h-4 inline-block ml-1 -mt-0.5" />
+                        </button>
                       <p className="text-[11px] text-zinc-400">
                         Already have a solver profile?{' '}
                         <button
@@ -7946,6 +8687,11 @@ function OLLDaySuite() {
                           Sign in
                         </button>
                       </p>
+                    </div>
+
+                      <div className={`${isTwoPane ? 'pt-1' : 'pt-3'} opacity-85`}>
+                        <BirdieStudioBadge compact />
+                      </div>
                     </div>
                   </div>
                 )}
@@ -8033,6 +8779,7 @@ function OLLDaySuite() {
                         isNativeIos={isNativeIosApp}
                       />
 
+                      {savedAccountKeys.length > 0 && (
                       <div className="space-y-1.5 max-h-40 overflow-y-auto no-scrollbar">
                         {savedAccountKeys.map((uKey) => {
                           const uData = sanitizeUserRecord(users[uKey]);
@@ -8054,6 +8801,7 @@ function OLLDaySuite() {
                           );
                         })}
                       </div>
+                      )}
 
                       <div className="pt-2 border-t border-white/15 space-y-2">
                         <div className="flex items-center justify-between">
@@ -8444,11 +9192,25 @@ function OLLDaySuite() {
           return (
             <div className="fixed inset-0 z-[285] bg-midnight-marble flex justify-center overflow-hidden">
               <div className="w-full max-w-md md:max-w-3xl h-[100dvh] bg-midnight-marble border-x border-white/10 shadow-2xl flex flex-col">
-                <div className="px-4 pt-4 pb-3 border-b border-white/[0.08] bg-[#071127]/95 flex items-center justify-between flex-shrink-0">
+                <div className={`${isTwoPane ? 'safe-top-header-wide' : 'safe-top-header'} pb-3 border-b border-white/[0.08] bg-[#071127]/95 flex items-center justify-between flex-shrink-0`}>
                   <div>
                     <h2 className="text-lg font-black text-white">Cube Scanner &amp; Solver</h2>
                   </div>
                   <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        emitBeep(560);
+                        const nextMode = scannerFacingMode === 'environment' ? 'user' : 'environment';
+                        setScannerFacingMode(nextMode);
+                        if (scannerCameraReady) startScannerCamera(scannerCaptureStep, false, nextMode);
+                      }}
+                      title="Switch Rear / Front Camera"
+                      className="px-2.5 py-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-[9.5px] font-black uppercase text-zinc-300 cursor-pointer flex items-center gap-1"
+                    >
+                      <RotateCw className="w-3 h-3 inline-block" />
+                      {scannerFacingMode === 'environment' ? 'Rear' : 'Front'}
+                    </button>
                     <button type="button" onClick={() => { emitBeep(520); setScannerAutoSnap((v) => !v); }} className={`px-3 py-1 rounded-xl text-[9.5px] font-black uppercase cursor-pointer ${scannerAutoSnap ? 'bg-green-500/20 text-green-300' : 'bg-white/[0.06] text-zinc-400'}`}>
                       {scannerAutoSnap ? 'Auto-Snap ON' : 'Manual Snap'}
                     </button>
