@@ -3,14 +3,20 @@ import {
   Camera, EyeOff, Layers, Settings, Zap, Grid, BarChart3, AlignJustify,
   RotateCw, X, Lock, Check, ChevronUp, ChevronDown, GripVertical, Pencil, Delete, Star, Sparkles, ArrowRight, ArrowLeft
 } from 'lucide-react';
-import { NativePurchases, PURCHASE_TYPE } from '@capgo/native-purchases';
-import { SocialLogin } from '@capgo/capacitor-social-login';
 import * as appMod from 'firebase/app';
 import * as authMod from 'firebase/auth';
 import * as fsMod from 'firebase/firestore';
 
-const LIFETIME_PRO_PRODUCT_ID = 'com.olldayeveryday.pro.lifetime';
-
+const PURCHASE_TYPE = { INAPP: 'inapp' };
+const NativePurchases = {
+  purchaseProduct: async () => null,
+  restorePurchases: async () => {},
+  getPurchases: async () => ({ purchases: [] })
+};
+const SocialLogin = {
+  initialize: async () => {},
+  login: async () => null
+};
 // =========================================================================
 // 1. FIREBASE, STORAGE & TIER HELPERS
 // =========================================================================
