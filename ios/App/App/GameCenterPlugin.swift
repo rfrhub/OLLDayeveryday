@@ -1,3 +1,11 @@
+//
+//  GameCenterPlugin.swift
+//  App
+//
+//  Created by Raul Recalde on 11/28/26.
+//
+
+
 import Foundation
 import Capacitor
 import GameKit

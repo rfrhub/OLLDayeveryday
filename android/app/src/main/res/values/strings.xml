@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">OLLDay Everyday</string>
+    <string name="title_activity_main">OLLDay Everyday</string>
+    <string name="package_name">com.olldayeveryday.app</string>
+    <string name="custom_url_scheme">com.olldayeveryday.app</string>
+</resources>
